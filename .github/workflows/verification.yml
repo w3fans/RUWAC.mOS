@@ -9,12 +9,12 @@ permissions:
 
 jobs:
   appkit-probe:
-    name: Isolated native file panels (${{ matrix.os }})
+    name: Intel AppKit file panels (${{ matrix.variant }})
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15-intel, macos-26-intel]
-    runs-on: ${{ matrix.os }}
+        variant: [open-alone, order-out]
+    runs-on: macos-26-intel
     timeout-minutes: 26
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
@@ -27,4 +27,4 @@ jobs:
       - name: Run the real AppKit panels without the full application
         run: |
           test "$(uname -m)" = x86_64
-          bash scripts/probe-file-panel.sh
+          bash scripts/probe-file-panel.sh "${{ matrix.variant }}"

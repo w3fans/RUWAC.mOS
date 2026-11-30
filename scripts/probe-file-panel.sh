@@ -1,16 +1,27 @@
 #!/bin/bash
 set -euo pipefail
 umask 077
+variant=${1:-}
+case "$variant" in
+    open-alone|order-out) ;;
+    *) printf '%s\n' 'Choose an isolated Open or AppKit sheet-cleanup probe.' >&2; exit 2;;
+esac
 
 source_root=$(cd "$(dirname "$0")/.." && pwd)
 probe=$(mktemp -d /private/tmp/ruwac-panel-probe.XXXXXXXX)
 mkdir "$probe/App" "$probe/Tests"
 cp "$source_root/App/FileTransferPicker.swift" "$source_root/App/FilePanelBridge.h" \
     "$source_root/App/FilePanelBridge.m" "$probe/App/"
-python3 -B - "$source_root" "$probe" <<'PY'
+python3 -B - "$source_root" "$probe" "$variant" <<'PY'
 from pathlib import Path
 import sys
-source, probe = map(Path, sys.argv[1:])
+source, probe = map(Path, sys.argv[1:3])
+if sys.argv[3] == "order-out":
+    picker = probe / "App/FileTransferPicker.swift"
+    implementation = picker.read_text()
+    anchor = "panel.beginSheetModal(for: owner) { response in\n"
+    assert implementation.count(anchor) == 1
+    picker.write_text(implementation.replace(anchor, anchor + "            panel.orderOut(nil)\n"))
 test = (source / "Tests/FileTransferPickerTests.swift").read_text()
 head, rest = test.split('    @Test(.enabled(', 1)
 wait = rest[rest.index('    private func wait('):]
@@ -114,8 +125,9 @@ arch=$(uname -m)
 printf 'Native AppKit owning-window probe architecture %s\n' "$arch"
 sw_vers -productVersion
 xcodebuild -version
+printf 'Panel comparison %s\n' "$variant"
 xcodegen generate
-python3 -B - "$source_root" "$probe" "$arch" <<'PY'
+python3 -B - "$source_root" "$probe" "$arch" "$variant" <<'PY'
 import importlib.util
 from pathlib import Path
 import re
@@ -131,12 +143,15 @@ spec.loader.exec_module(verifier)
 started = time.time()
 results = output / "app.xcresult"
 log = output / "app-tests.log"
+command = ["xcodebuild", "-project", "RUWACFilePanelProbe.xcodeproj",
+           "-scheme", "RUWACFilePanelProbe", "test", "-destination",
+           "platform=macOS,arch=" + sys.argv[3], "-parallel-testing-enabled", "NO",
+           "-derivedDataPath", str(output / "debug"), "-resultBundlePath", str(results)]
+isolated = sys.argv[4] == "open-alone"
+if isolated:
+    command.append("-only-testing:RUWACMacTests/FileTransferPickerTests/cancelsTheOwningWindowsNativeOpenSheet()")
 with log.open("wb") as stream:
-    process = subprocess.run(["xcodebuild", "-project", "RUWACFilePanelProbe.xcodeproj",
-                              "-scheme", "RUWACFilePanelProbe", "test", "-destination",
-                              "platform=macOS,arch=" + sys.argv[3], "-parallel-testing-enabled", "NO",
-                              "-derivedDataPath", str(output / "debug"), "-resultBundlePath", str(results)],
-                             stdout=stream, stderr=subprocess.STDOUT)
+    process = subprocess.run(command, stdout=stream, stderr=subprocess.STDOUT)
 for line in log.read_text(errors="replace").splitlines():
     if re.match(r"^(?:[✔✘◇] Test |\*\* TEST )", line):
         print(line)
@@ -147,5 +162,5 @@ if process.returncode:
     verifier.print_xctest_crashes(results, output, started)
     sys.exit(process.returncode)
 summary = verifier.test_results(results)
-assert summary["passedTests"] == 4 and not summary["failedTests"] and not summary["skippedTests"]
+assert summary["passedTests"] == (1 if isolated else 4) and not summary["failedTests"] and not summary["skippedTests"]
 PY
