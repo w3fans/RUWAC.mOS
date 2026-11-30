@@ -1,4 +1,4 @@
-name: Intel AppKit file panel diagnostic
+name: Exact release verification on macOS 15 Intel
 
 on:
   push:
@@ -8,23 +8,36 @@ permissions:
   contents: read
 
 jobs:
-  appkit-probe:
-    name: Intel AppKit file panels (${{ matrix.variant }})
-    strategy:
-      fail-fast: false
-      matrix:
-        variant: [open-alone, order-out]
-    runs-on: macos-26-intel
-    timeout-minutes: 26
+  native:
+    name: macOS 15 Intel exact release verification
+    runs-on: macos-15-intel
+    timeout-minutes: 90
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+      SOURCE_COMMIT: 4f4792c3d7f50dcee8a62799121cddbe23d3c195
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
+          ref: 4f4792c3d7f50dcee8a62799121cddbe23d3c195
           persist-credentials: false
-      - name: Install XcodeGen
+      - name: Install native build tools
         env:
           HOMEBREW_NO_AUTO_UPDATE: 1
-        run: brew install xcodegen
-      - name: Run the real AppKit panels without the full application
         run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
           test "$(uname -m)" = x86_64
-          bash scripts/probe-file-panel.sh "${{ matrix.variant }}"
+          sw_vers -productVersion
+          xcodebuild -version
+          brew install xcodegen rsync
+          printf '%s/bin\n' "$(brew --prefix rsync)" >> "$GITHUB_PATH"
+          xcodebuild -downloadComponent MetalToolchain
+          rustup toolchain install stable --profile minimal --component clippy --component rustfmt
+          rustup default stable
+      - name: Verify the unmodified release source on Intel
+        run: python3 -B scripts/verify-macos.py "$RUNNER_TEMP/verification" --expect-arch x86_64 --lint --show-failures
+      - name: Upload the verification receipt
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: verification-macos15-x86_64
+          path: ${{ runner.temp }}/verification/receipt.json
+          if-no-files-found: error
