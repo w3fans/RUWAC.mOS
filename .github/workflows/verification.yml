@@ -9,8 +9,12 @@ permissions:
 
 jobs:
   appkit-probe:
-    name: Isolated native file panels (x86_64)
-    runs-on: macos-26-intel
+    name: Isolated native file panels (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15-intel, macos-26-intel]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 26
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
