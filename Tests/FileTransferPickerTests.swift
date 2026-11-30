@@ -7,16 +7,16 @@ struct FileTransferPickerTests {
     private let directory = RemoteDirectory(path: "/generated", parent: "/", entries: [], truncated: false)
 
     @Test func configuresNativePanelsForEachDirection() throws {
-        let sftp = try #require(FileTransferPicker.upload(.sftp, directory).makePanel() as? NSOpenPanel)
+        let sftp = try #require(try FileTransferPicker.upload(.sftp, directory).makePanel() as? NSOpenPanel)
         #expect(sftp.canChooseFiles && !sftp.canChooseDirectories && !sftp.allowsMultipleSelection)
-        let rsync = try #require(FileTransferPicker.upload(.rsync, directory).makePanel() as? NSOpenPanel)
+        let rsync = try #require(try FileTransferPicker.upload(.rsync, directory).makePanel() as? NSOpenPanel)
         #expect(rsync.canChooseFiles && rsync.canChooseDirectories && !rsync.allowsMultipleSelection)
 
         let folder = RemoteFile(name: "Tree 漢字", directory: true, link: false, size: nil)
-        let target = try #require(FileTransferPicker.download(.rsync, directory, folder).makePanel() as? NSOpenPanel)
+        let target = try #require(try FileTransferPicker.download(.rsync, directory, folder).makePanel() as? NSOpenPanel)
         #expect(!target.canChooseFiles && target.canChooseDirectories && !target.allowsMultipleSelection)
         let document = RemoteFile(name: "Report 漢字.txt", directory: false, link: false, size: 8)
-        let save = FileTransferPicker.download(.sftp, directory, document).makePanel()
+        let save = try FileTransferPicker.download(.sftp, directory, document).makePanel()
         #expect(!(save is NSOpenPanel))
         #expect(save.nameFieldStringValue == document.name)
 
@@ -37,7 +37,20 @@ struct FileTransferPickerTests {
         }
     }
 
+    @Test func reportsAnUnavailableSystemOpenPanel() {
+        #expect(throws: DesktopError.self) { try NativeFilePanel.open { nil } }
+    }
+
     @Test func cancelsTheOwningWindowsNativeSaveSheet() async throws {
+        let item = RemoteFile(name: "Generated.txt", directory: false, link: false, size: 1)
+        try await cancelsSheet(for: .download(.sftp, directory, item), displaysOpenPanel: false)
+    }
+
+    @Test func cancelsTheOwningWindowsNativeOpenSheet() async throws {
+        try await cancelsSheet(for: .upload(.sftp, directory), displaysOpenPanel: true)
+    }
+
+    private func cancelsSheet(for picker: FileTransferPicker, displaysOpenPanel: Bool) async throws {
         let root = URL(filePath: "/private/tmp").appending(path: "rw-picker-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false,
                                                 attributes: [.posixPermissions: 0o700])
@@ -47,9 +60,8 @@ struct FileTransferPickerTests {
         owner.isReleasedWhenClosed = false
         owner.makeKeyAndOrderFront(nil)
         defer { owner.close() }
-        let item = RemoteFile(name: "Generated.txt", directory: false, link: false, size: 1)
-        let picker = FileTransferPicker.download(.sftp, directory, item)
-        let panel = picker.makePanel()
+        let panel = try picker.makePanel()
+        #expect((panel is NSOpenPanel) == displaysOpenPanel)
         panel.directoryURL = root
         defer { if owner.attachedSheet === panel { panel.cancel(nil) } }
 

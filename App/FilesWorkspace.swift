@@ -201,13 +201,20 @@ struct FilesWorkspace: View {
     }
 
     private func presentPicker(_ picker: FileTransferPicker) {
-        guard !busy else { return }
-        picker.present(picker.makePanel(), in: window) { outcome in
-            guard !busy else { return }
-            switch outcome {
-            case .success(let selected): copy = selected
-            case .failure(let error): transferIssue = error.localizedDescription
+        guard !busy, let owner = window(), owner.attachedSheet == nil else { return }
+        do {
+            let panel = try picker.makePanel()
+            guard window() === owner else { return }
+            picker.present(panel, in: window) { outcome in
+                guard !busy else { return }
+                switch outcome {
+                case .success(let selected): copy = selected
+                case .failure(let error): transferIssue = error.localizedDescription
+                }
             }
+        } catch {
+            guard window() === owner else { return }
+            transferIssue = error.localizedDescription
         }
     }
 

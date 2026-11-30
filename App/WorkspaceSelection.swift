@@ -465,8 +465,16 @@ final class WorkspaceTerminalView: LocalProcessTerminalView {
     }
 
     @objc private func choosePNG(_ sender: Any?) {
-        guard let window, let destination = draftDestination, attachment == nil else { return }
-        let panel = NSOpenPanel()
+        guard let window, let destination = draftDestination, attachment == nil, window.attachedSheet == nil else { return }
+        let panel: NSOpenPanel
+        do {
+            panel = try NativeFilePanel.open()
+        } catch {
+            guard self.window === window, draftDestination == destination, window.attachedSheet == nil else { return }
+            showDraftImageNotice(error.localizedDescription, in: window)
+            return
+        }
+        guard self.window === window, draftDestination == destination, attachment == nil, window.attachedSheet == nil else { return }
         panel.allowedContentTypes = [.png]
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
@@ -520,11 +528,15 @@ final class WorkspaceTerminalView: LocalProcessTerminalView {
             } catch is CancellationError { return }
             catch { message = error.localizedDescription + " Check the draft before trying again." }
             guard current(), let window else { return }
-            let alert = NSAlert()
-            alert.messageText = "Draft Image"
-            alert.informativeText = message
-            alert.beginSheetModal(for: window, completionHandler: nil)
+            self?.showDraftImageNotice(message, in: window)
         }
+    }
+
+    private func showDraftImageNotice(_ message: String, in window: NSWindow) {
+        let alert = NSAlert()
+        alert.messageText = "Draft Image"
+        alert.informativeText = message
+        alert.beginSheetModal(for: window, completionHandler: nil)
     }
 
     func cancelAttachment() {

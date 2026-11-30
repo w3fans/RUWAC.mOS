@@ -6,6 +6,10 @@
 
 - Add optional native acceptance against an actual Fedora Secret Service through host-key-pinned OpenSSH.
 
+## 0.4.95m2
+
+- Keep Files transfers and terminal image attachment available when macOS cannot create the native Open dialog. Report the error and leave the existing workspace open.
+
 ## 0.4.95m1
 
 - Preserve historical colors and text attributes when scrolling in an attached RUWAC terminal.

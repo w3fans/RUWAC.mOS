@@ -2,7 +2,7 @@
   "repository": "https://github.com/w3fans/RUWAC",
   "product_version": "0.4.95",
   "commit": "c2923bd20e35af1416c03b6607dcdec504ec7748",
-  "contract_revision": "mac-acceptance-9",
+  "contract_revision": "mac-acceptance-10",
   "contracts": {
     "CONTRIBUTING.md": "46829215a886844c7e2de35a52056e7611c6596699376c3c5ae0d82611d3df22",
     "SECURITY.md": "9534eaeb66fd1e678f8c368f543ff27810f1b8d4b128e737dafb10948aaee5c1",

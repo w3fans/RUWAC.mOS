@@ -1,21 +1,32 @@
 import AppKit
 
 @MainActor
+enum NativeFilePanel {
+    static func open(using factory: () -> NSOpenPanel? = RUWACCreateOpenPanel) throws -> NSOpenPanel {
+        // AppKit can return nil when its out-of-process file picker is unavailable.
+        guard let panel = factory() else {
+            throw DesktopError.failed("macOS could not open a file picker. Try again.")
+        }
+        return panel
+    }
+}
+
+@MainActor
 enum FileTransferPicker {
     case upload(FileTransferCopy.Method, RemoteDirectory)
     case download(FileTransferCopy.Method, RemoteDirectory, RemoteFile)
 
-    func makePanel() -> NSSavePanel {
+    func makePanel() throws -> NSSavePanel {
         switch self {
         case .upload(let method, _):
-            let panel = NSOpenPanel()
+            let panel = try NativeFilePanel.open()
             panel.canChooseFiles = true
             panel.canChooseDirectories = method == .rsync
             panel.allowsMultipleSelection = false
             panel.prompt = "Choose Source"
             return panel
         case .download(.rsync, _, let entry) where entry.directory:
-            let panel = NSOpenPanel()
+            let panel = try NativeFilePanel.open()
             panel.canChooseFiles = false
             panel.canChooseDirectories = true
             panel.allowsMultipleSelection = false

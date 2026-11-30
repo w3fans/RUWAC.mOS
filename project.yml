@@ -31,8 +31,9 @@ targets:
         PRODUCT_NAME: RUWAC
         PRODUCT_BUNDLE_IDENTIFIER: com.pzb.ruwac.mac
         MARKETING_VERSION: "0.4.95"
-        CURRENT_PROJECT_VERSION: "35"
-        RUWAC_PORT_REVISION: "1"
+        CURRENT_PROJECT_VERSION: "36"
+        RUWAC_PORT_REVISION: "2"
+        SWIFT_OBJC_BRIDGING_HEADER: App/FilePanelBridge.h
         RUWAC_PORT_VERSION: "$(MARKETING_VERSION)m$(RUWAC_PORT_REVISION)"
         INFOPLIST_KEY_CFBundleDisplayName: "RUWAC $(RUWAC_PORT_VERSION)"
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.developer-tools

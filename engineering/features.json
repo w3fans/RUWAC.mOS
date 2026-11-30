@@ -1,5 +1,5 @@
 {
-  "revision": "mac-acceptance-9",
+  "revision": "mac-acceptance-10",
   "features": [
     {
       "id": "C01",
@@ -285,7 +285,8 @@
         "Tests/TerminalLinksTests.swift",
         "Tests/FileTransferPickerTests.swift",
         "NativeFiles/tests/loopback.py"
-      ]
+      ],
+      "acceptance": "Native file Open and Save sheets remain tied to the owning workspace. If AppKit cannot create an Open panel, report the failure and preserve the workspace."
     },
     {
       "id": "MAC-ACCESSIBILITY",
