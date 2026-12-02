@@ -1,0 +1,101 @@
+name: Verify published RUWAC on Intel Homebrew
+
+on:
+  push:
+    branches: [verify/0.4.99m1-intel-homebrew]
+    paths: [.github/workflows/intel-homebrew-0.4.99m1.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: macos-15-intel
+    timeout-minutes: 18
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+      HOMEBREW_NO_INSTALL_CLEANUP: '1'
+      RELEASE_SOURCE: 444f860813aef112c65c38ad3127361fa1d285be
+      RELEASE_SHA256: a2275e9bff3426593f84cc4395f6c99b1bebb1fcebd07cfd5c0696c180f871a6
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install and upgrade from the public Homebrew tap
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          test "$(sysctl -n machdep.cpu.vendor)" = GenuineIntel
+          translated="$(sysctl -in sysctl.proc_translated)"
+          [[ -z "$translated" || "$translated" == 0 ]]
+          test "$(brew --prefix)" = /usr/local
+          processor="$(sysctl -n machdep.cpu.brand_string)"
+          macos="$(sw_vers -productVersion) ($(sw_vers -buildVersion))"
+          brew_version="$(brew --version)"
+          printf 'Native x86_64 on %s, macOS %s, %s\n' "$processor" "$macos" "$brew_version"
+          work="$(mktemp -d "$RUNNER_TEMP/ruwac-intel.XXXXXXXX")"
+          export XDG_CONFIG_HOME="$work/config" HOMEBREW_CACHE="$work/cache"
+          appdir="$work/Applications"
+          app="$appdir/RUWAC.app"
+          tap=w3fans/ruwac
+          cask="$tap/ruwac"
+          repo=https://github.com/w3fans/RUWAC.mOS
+          version=0.4.99m1
+          archive=RUWAC-macOS-0.4.99.zip
+          mkdir -p "$appdir"
+          test "$(git ls-remote "$repo.git" "refs/tags/v$version" | cut -f 1)" = "$RELEASE_SOURCE"
+          curl --fail --silent --show-error --location --retry 3 --max-time 120 \
+            "$repo/releases/download/v$version/$archive" -o "$work/$archive"
+          printf '%s  %s\n' "$RELEASE_SHA256" "$work/$archive" | shasum -a 256 -c -
+          ditto -x -k "$work/$archive" "$work/extracted"
+          if brew tap | grep -Fxq "$tap" || brew list --cask -1 | grep -Fxq ruwac; then
+            echo 'RUWAC must start with an empty cask slot'
+            exit 1
+          fi
+          brew tap "$tap" "$repo.git"
+          cleanup() {
+            if [[ -d "$app" ]]; then brew uninstall --cask "$cask" || return; fi
+            brew untap "$tap"
+          }
+          trap cleanup EXIT
+          tapped="$(brew --repository "$tap")"
+          cask_file="$tapped/Casks/ruwac.rb"
+          git show 6e4f50260160c757ef11c0943a9fc77d915fd799:Casks/ruwac.rb > "$work/published.rb"
+          cmp "$work/published.rb" "$cask_file"
+          if brew command trust >/dev/null 2>&1; then brew trust --cask "$cask"; fi
+          check_release() {
+            brew list --cask --versions ruwac | grep -Fx "ruwac $version"
+            codesign --verify --deep --strict --all-architectures "$app"
+            xattr -p com.apple.quarantine "$app" >/dev/null
+            xcrun stapler validate "$app"
+            spctl --assess --type execute --verbose=2 "$app"
+            diff -r "$work/extracted/RUWAC.app" "$app"
+            test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$app/Contents/Info.plist")" = 39
+            test "$(arch -x86_64 "$app/Contents/Helpers/ruwac" --port-version)" = "$version"
+          }
+          brew install --cask --appdir="$appdir" "$cask"
+          check_release
+          echo 'Native Intel public fresh install passed.'
+          brew uninstall --cask "$cask"
+          test ! -e "$app"
+          git show f805d8541aaa52ffc36802a7451eea0d39353c4f:Casks/ruwac.rb > "$cask_file"
+          brew install --cask --appdir="$appdir" "$cask"
+          brew list --cask --versions ruwac | grep -Fx 'ruwac 0.1.0'
+          codesign --verify --deep --strict --all-architectures "$app"
+          spctl --assess --type execute "$app"
+          git -C "$tapped" restore -- Casks/ruwac.rb
+          cmp "$work/published.rb" "$cask_file"
+          brew upgrade --cask --appdir="$appdir" "$cask"
+          check_release
+          echo 'Native Intel public upgrade from v0.1.0 passed.'
+          cleanup
+          trap - EXIT
+          {
+            echo '## Published Homebrew qualification'
+            printf '\n- Native Intel x86_64 hosted VM, %s\n- macOS %s, %s\n' "$processor" "$macos" "$brew_version"
+            printf -- '- Release source `%s`\n- Published ZIP SHA-256 `%s`\n' "$RELEASE_SOURCE" "$RELEASE_SHA256"
+            echo '- Public tap fresh install and upgrade from v0.1.0 passed.'
+            echo '- Installed bytes, quarantine, Developer ID signature, stapled ticket, Gatekeeper and the native helper all verified.'
+          } >> "$GITHUB_STEP_SUMMARY"
