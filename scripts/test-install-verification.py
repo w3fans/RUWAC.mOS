@@ -104,16 +104,59 @@ class InstallVerificationTests(unittest.TestCase):
         checksum = hashlib.sha256(helper.read_bytes()).hexdigest()
 
         def run(*command):
-            self.assertEqual(command, ("/usr/bin/arch", "-x86_64", helper, "--version"))
-            return "RUWAC 0.4.95"
+            self.assertEqual(command[:-1], ("/usr/bin/arch", "-x86_64", helper))
+            return {"--version": "RUWAC 0.4.95", "--port-version": "0.4.95m2"}[command[-1]]
 
         self.assertEqual(install.check_installed_cli(app, checksum, "0.4.95m2", "x86_64", run),
-                         {"architecture": "x86_64", "version": "RUWAC 0.4.95", "sha256": checksum})
+                         {"architecture": "x86_64", "version": "RUWAC 0.4.95",
+                          "port_version": "0.4.95m2", "sha256": checksum})
         with self.assertRaisesRegex(ValueError, "different Fedora product version"):
             install.check_installed_cli(app, checksum, "0.4.96m1", "x86_64", run)
+        with self.assertRaisesRegex(ValueError, "different Mac port version"):
+            install.check_installed_cli(app, checksum, "0.4.95m1", "x86_64", run)
         helper.write_bytes(b"replaced executable")
         with self.assertRaisesRegex(ValueError, "bytes differ"):
             install.check_installed_cli(app, checksum, "0.4.95m2", "x86_64", run)
+
+    def test_requires_hardened_runtime_for_each_candidate_executable_slice(self):
+        app = self.root / install.BUNDLE
+        targets = (app, *(app / helper for helper in install.HELPERS))
+        architectures = ("arm64", "x86_64")
+        inspected = []
+        verified = []
+
+        def check(production, missing=()):
+            inspected.clear()
+            verified.clear()
+
+            def run(tool, operation, *args):
+                self.assertEqual(tool, "/usr/bin/codesign")
+                if operation == "--verify":
+                    strict, selector, architecture, path = args
+                    self.assertEqual((strict, selector), ("--strict", "--arch"))
+                    verified.append((path, architecture))
+                    return ""
+                self.assertEqual((operation, *args[:-2]), ("-dv", "--verbose=4", "--arch"))
+                architecture, path = args[-2:]
+                inspected.append((path, architecture))
+                flags = "library-validation,runtime" if (path, architecture) not in missing else "library-validation"
+                return (f"CodeDirectory v=20500 size=650 flags=0x10000({flags}) hashes=12+7 location=embedded\n"
+                        "Authority=Developer ID Application: Generated fixture\nTeamIdentifier=FIXTURE123\n")
+
+            return install.check_signature_team(app, production, run)
+
+        all_slices = [(path, architecture) for path in targets for architecture in architectures]
+        self.assertEqual(check(True), "FIXTURE123")
+        self.assertEqual(verified, all_slices)
+        self.assertEqual(inspected, all_slices)
+        for missing in all_slices:
+            with self.subTest(path=missing[0].name, architecture=missing[1]), self.assertRaisesRegex(
+                ValueError, f"Expected hardened runtime for {missing[0].name} \\({missing[1]}\\)"
+            ):
+                check(True, [missing])
+        self.assertEqual(check(False, all_slices), "FIXTURE123")
+        self.assertEqual(verified, [(app, architecture) for architecture in architectures])
+        self.assertEqual(inspected, verified)
 
     def test_homebrew_writes_a_final_log_result_only_after_success(self):
         previous = self.root / "previous.zip"
@@ -153,6 +196,8 @@ class InstallVerificationTests(unittest.TestCase):
                     self.assertEqual(receipt["result"], "passed")
                     self.assertEqual(log.read_text().splitlines()[-1], install.rehearsal_result_line(receipt))
                     self.assertEqual(install.file_digest(log), receipt["install_log_sha256"])
+                    transcript = b"Generated cleanup check\n"
+                    self.assertEqual(receipt["install_transcript_sha256"], hashlib.sha256(transcript).hexdigest())
                 else:
                     self.assertEqual(receipt["result"], "failed")
                     self.assertEqual(log.read_text(), "Generated cleanup check\n")
@@ -166,7 +211,9 @@ class InstallVerificationTests(unittest.TestCase):
 
         def write_rehearsal(path, receipt):
             log = path.with_name("install.log")
-            log.write_text("Generated rehearsal log\n" + install.rehearsal_result_line(receipt) + "\n")
+            transcript = b"Generated rehearsal log\n"
+            receipt["install_transcript_sha256"] = hashlib.sha256(transcript).hexdigest()
+            log.write_bytes(transcript + (install.rehearsal_result_line(receipt) + "\n").encode())
             receipt["install_log_sha256"] = install.file_digest(log)
             path.write_text(json.dumps(receipt))
 
@@ -186,10 +233,12 @@ class InstallVerificationTests(unittest.TestCase):
                 "previous_archive": {"archive_sha256": install.PUBLISHED_SHA, "version": "0.1.0", "build": 1,
                                      "bundle_files": dict.fromkeys((install.PLIST, install.MAIN), "4" * 64)},
             }
-            native = {"architecture": architecture, "version": "RUWAC 0.4.95", "sha256": helper_sha}
+            native = {"architecture": architecture, "version": "RUWAC 0.4.95",
+                      "port_version": port, "sha256": helper_sha}
             for stage, build in (("fresh_install", 36), ("upgrade", 36), ("previous_install", 1), ("rollback", 1)):
                 current[stage] = {"result": "passed", "build": build, "team": "FIXTURE123"}
                 if build == 36:
+                    current[stage]["hardened_runtime"] = True
                     current[stage]["native_cli"] = native
             receipts.append(current)
             write_rehearsal(path, current)
@@ -201,6 +250,18 @@ class InstallVerificationTests(unittest.TestCase):
         self.assertEqual(summary["source_commit"], commit)
         self.assertEqual(summary["candidate_sha256"], archive_sha)
         self.assertEqual(set(summary["native_receipts"]), {"arm64", "x86_64"})
+        log = paths[1].with_name("install.log")
+        log.write_bytes(log.read_bytes().replace(b"Generated rehearsal log", b"Altered rehearsal output"))
+        changed = dict(receipts[1], install_log_sha256=install.file_digest(log))
+        paths[1].write_text(json.dumps(changed))
+        with self.assertRaisesRegex(ValueError, "transcript digest differs"):
+            compare()
+        write_rehearsal(paths[1], receipts[1])
+        duplicated = '{"result":"failed",' + paths[1].read_text()[1:]
+        paths[1].write_text(duplicated)
+        with self.assertRaisesRegex(ValueError, "duplicate JSON key"):
+            compare()
+        write_rehearsal(paths[1], receipts[1])
         edited = dict(receipts[1], macos="26.6.1", macos_build="25G76")
         paths[1].write_text(json.dumps(edited))
         with self.assertRaisesRegex(ValueError, "final rehearsal result differs"):
@@ -210,8 +271,10 @@ class InstallVerificationTests(unittest.TestCase):
             (("release_ref", "commit"), "5" * 40, "source commit"),
             (("candidate_archive", "archive_sha256"), "5" * 64, "archive digests"),
             (("candidate_archive", "bundle_files", install.MAIN), "5" * 64, "archive manifest"),
+            (("upgrade", "native_cli", "port_version"), "0.4.95m1", "CLI evidence"),
             (("upgrade", "native_cli", "sha256"), "5" * 64, "CLI evidence"),
             (("rollback", "result"), "failed", "rollback"),
+            (("upgrade", "hardened_runtime"), False, "hardened runtime"),
             (("fresh_install", "team"), "DIFFERENT1", "Developer ID team"),
             (("verifier_sha256",), "5" * 64, "different install verifier"),
         )

@@ -11,7 +11,8 @@ ROOT_FILES = {".gitignore", "AGENTS.md", "CONTRIBUTING.md", "README.md", "CHANGE
               "Package.resolved", "project.yml"}
 DIRECTORIES = {"App", "Casks", "Distribution", "NativeEngine", "NativeFiles", "NativeRDP", "Tests",
                "engineering", "scripts"}
-GITHUB_FILES = {".github/workflows/source-release.yml", ".github/workflows/verification.yml"}
+GITHUB_FILES = {".github/workflows/source-release.yml", ".github/workflows/verification.yml",
+                ".github/workflows/published-install-verification.yml"}
 BLOCKED = {"target", "__pycache__", "DerivedData", "AGENTS.md", "CLAUDE.md", "SKILL.md"}
 
 
