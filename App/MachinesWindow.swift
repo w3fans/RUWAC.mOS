@@ -586,9 +586,8 @@ struct MachinesWindow: View {
         }
     }
 
-    private func openAgentSession(_ match: AgentSessionHistory.Match, engine: LocalEngine) {
+    private func openAgentSession(_ entry: AgentSessionHistory.Entry, session: DesktopSession, engine: LocalEngine) {
         showAgents = false
-        let entry = match.entry
         for inventory in windows.inventories {
             if let existing = inventory.tabs.first(where: {
                 $0.state.session == entry.session && $0.state.sessionSocket == entry.socket
@@ -599,10 +598,10 @@ struct MachinesWindow: View {
             }
         }
         let launch = engine.launch(["attach", "--session", entry.session], socket: entry.socket, keepEnded: true)
-        append(WorkspaceTab(title: match.session.name, icon: "terminal", content: .terminal(launch),
+        append(WorkspaceTab(title: session.name, icon: "terminal", content: .terminal(launch),
                             session: entry.session, sessionSocket: entry.socket, terminalRecipe: entry.recipe,
                             restoredLaunch: { try entry.recipe.launch(using: MachineLibraryStore().effectiveMachines()) },
-                            savedEngine: match.session.isDormant ? engine : nil))
+                            savedEngine: session.isDormant ? engine : nil))
     }
 
     private func launch(_ action: MachineLibrary.Action, machine raw: Machine) {

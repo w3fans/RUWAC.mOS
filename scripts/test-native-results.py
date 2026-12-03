@@ -55,6 +55,7 @@ class NativeResultsTests(unittest.TestCase):
         for name in (
             "DraftImageTests/attachesToLocalSSHAndNestedDraftsThroughTheGuardedRoutes",
             "PreviewTunnelTests/cancelledAttemptLeavesTheReplacementLoopbackTunnelUsable",
+            "AgentsAndAppearanceTests/keepsUnavailableSavedAgentSessionsVisible",
             "RDPCanvasTests/exposesOnlyTheConnectedFrameInTheNativeAccessibilityTree",
             "RDPCanvasTests/renegotiatesScalingAtTheSameNativeViewportSize",
             "TerminalLinksTests/opensPlainAndExplicitDocumentLinksFromALiveLocalTerminal",

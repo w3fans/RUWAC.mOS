@@ -107,6 +107,7 @@ def required_app_tests(args):
         "SSHKeyAuthorizationTests/authorizesOnlyTheReviewedKeyThroughRealOpenSSH",
         "DraftImageTests/attachesToLocalSSHAndNestedDraftsThroughTheGuardedRoutes",
         "PreviewTunnelTests/cancelledAttemptLeavesTheReplacementLoopbackTunnelUsable",
+        "AgentsAndAppearanceTests/keepsUnavailableSavedAgentSessionsVisible",
         "PrimaryRelayTests/deliversOnlyTheConfirmedMousePairToTheAuthenticatedRDPServer",
         "WorkspaceInventoryTests/reparentsAnAttachedTerminalWithoutRestartingItsProcess",
         "WorkspaceInventoryTests/movesASizingControllerWithoutChangingItsAttachedClient",

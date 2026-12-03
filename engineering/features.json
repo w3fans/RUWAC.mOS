@@ -285,7 +285,7 @@
     },
     {
       "id": "MAC-AGENTS",
-      "capability": "Agent menu plus persistent launch and opt-in installer selection",
+      "capability": "Searchable saved agent sessions, persistent launch and opt-in installer selection",
       "platforms": [
         "macOS"
       ],
@@ -295,7 +295,8 @@
         "Tests/provider-launch-fixture.py",
         "Tests/Fixtures/provider_pty.py",
         "Tests/Fixtures/test-provider-pty.py"
-      ]
+      ],
+      "acceptance": "Saved agent sessions stay visible when the catalog cannot resolve their exact engine socket and session. The Agents panel disables their navigation and searches provider, machine and live terminal name."
     },
     {
       "id": "MAC-GNOME",

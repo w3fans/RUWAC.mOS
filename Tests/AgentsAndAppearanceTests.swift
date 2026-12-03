@@ -30,10 +30,39 @@ struct AgentsAndAppearanceTests {
                                      sizePolicy: nil, dormant: true)
         let decoy = DesktopSession(sessionID: id, name: "Agent fixture · Codex", engine: nil, socket: otherSocket,
                                    sizePolicy: nil)
-        let reopened = AgentSessionHistory(preferences: preferences).matches([decoy, resumed], defaultSocket: otherSocket)
-        #expect(reopened == [.init(entry: entry, session: resumed)])
-        #expect(history.matches([decoy], defaultSocket: socket).isEmpty)
-        #expect(history.matches([resumed, resumed], defaultSocket: otherSocket).isEmpty)
+        let reopened = AgentSessionHistory(preferences: preferences)
+            .rows([decoy, resumed], defaultSocket: otherSocket, machines: [machine])
+        #expect(reopened.map(\.entry) == [entry])
+        #expect(reopened.map(\.session) == [resumed])
+        #expect(history.rows([decoy], defaultSocket: socket, machines: [machine]).first?.session == nil)
+        #expect(history.rows([resumed, resumed], defaultSocket: otherSocket, machines: [machine]).first?.session == nil)
+    }
+
+    @Test func keepsUnavailableSavedAgentSessionsVisible() throws {
+        let suite = "RUWACAgentsUnavailableTest.\(UUID())"
+        let preferences = try #require(UserDefaults(suiteName: suite))
+        defer { preferences.removePersistentDomain(forName: suite) }
+        let history = AgentSessionHistory(preferences: preferences)
+        let machine = Machine(name: "Build Fixture", host: "build.example")
+        let currentID = "session_" + String(repeating: "a", count: 32)
+        let missingID = "session_" + String(repeating: "b", count: 32)
+        let socket = "/tmp/fixture-agent/control.sock"
+        let live = AgentSessionHistory.Entry(session: currentID, socket: socket, recipe: .agent(machine.id, .codex))
+        let missing = AgentSessionHistory.Entry(session: missingID, socket: socket, recipe: .agent(machine.id, .claude))
+        history.remember(live)
+        history.remember(missing)
+        let catalog = DesktopSession(sessionID: currentID, name: "Current Build", engine: nil, socket: nil, sizePolicy: nil)
+        let rows = history.rows([catalog], defaultSocket: socket, machines: [machine])
+        #expect(rows.map(\.entry) == [live, missing])
+        #expect(rows.map(\.session) == [catalog, nil])
+        #expect(rows.filter { $0.includes(" codex ") }.map(\.entry) == [live])
+        #expect(rows.filter { $0.includes("build fixture") }.map(\.entry) == [live, missing])
+        #expect(rows.filter { $0.includes("claude code") }.map(\.entry) == [missing])
+        #expect(rows.filter { $0.includes("Current Build") }.map(\.entry) == [live])
+        let unavailable = history.rows([], defaultSocket: nil, machines: [machine])
+        #expect(Set(unavailable.map(\.id)) == Set([live.id, missing.id]))
+        #expect(unavailable.allSatisfy { $0.session == nil })
+        #expect(history.rows([catalog], defaultSocket: nil, machines: [machine]).allSatisfy { $0.session == nil })
     }
 
     @Test func appearanceUpdatesTheLiveTerminalWithoutStartingAnotherProcess() async throws {

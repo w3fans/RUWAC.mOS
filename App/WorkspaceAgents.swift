@@ -13,11 +13,21 @@ struct AgentSessionHistory {
         var id: String { "\(socket)\u{0}\(session)" }
     }
 
-    struct Match: Identifiable, Equatable {
+    struct Row: Identifiable, Equatable {
         let entry: Entry
-        let session: DesktopSession
+        let session: DesktopSession?
+        let provider: RemoteAgent
+        let machineName: String?
 
         var id: String { entry.id }
+        var title: String { session?.name ?? [machineName, provider.title].compactMap { $0 }.joined(separator: " · ") }
+
+        func includes(_ query: String) -> Bool {
+            let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            return query.isEmpty || [title, provider.title, machineName].compactMap { $0 }.contains {
+                $0.localizedCaseInsensitiveContains(query)
+            }
+        }
     }
 
     func remember(_ entry: Entry) {
@@ -30,13 +40,15 @@ struct AgentSessionHistory {
         }
     }
 
-    func matches(_ sessions: [DesktopSession], defaultSocket: String) -> [Match] {
-        let byRoute = Dictionary(grouping: sessions) { "\($0.socket ?? defaultSocket)\u{0}\($0.sessionID)" }
-        return entries.compactMap { entry in
-            guard case .agent = entry.recipe, let rows = byRoute[entry.id], rows.count == 1,
-                  let session = rows.first else { return nil }
-            return Match(entry: entry, session: session)
+    func rows(_ sessions: [DesktopSession], defaultSocket: String?, machines: [Machine]) -> [Row] {
+        let byRoute = Dictionary(grouping: sessions) { "\($0.socket ?? defaultSocket ?? "")\u{0}\($0.sessionID)" }
+        let rows = entries.compactMap { entry -> Row? in
+            guard case .agent(let machineID, let provider) = entry.recipe else { return nil }
+            let matches = byRoute[entry.id] ?? []
+            return Row(entry: entry, session: matches.count == 1 ? matches.first : nil,
+                       provider: provider, machineName: machines.first { $0.id == machineID }?.name)
         }
+        return rows.filter { $0.session != nil } + rows.filter { $0.session == nil }
     }
 
     private var entries: [Entry] {
@@ -47,12 +59,13 @@ struct AgentSessionHistory {
 
 struct WorkspaceAgents: View {
     @Environment(\.dismiss) private var dismiss
-    @State private var sessions: [AgentSessionHistory.Match] = []
+    @State private var sessions: [DesktopSession] = []
+    @State private var query = ""
     @State private var loading = true
     @State private var issue: String?
     let machines: [Machine]
     let history: AgentSessionHistory
-    let open: (AgentSessionHistory.Match, LocalEngine) -> Void
+    let open: (AgentSessionHistory.Entry, DesktopSession, LocalEngine) -> Void
     let launch: (RemoteAgent, Machine) -> Void
     let addMachine: () -> Void
     let manageMachines: () -> Void
@@ -72,20 +85,32 @@ struct WorkspaceAgents: View {
             Text("Agents").font(.title2.bold())
             List {
                 Section("Agent Sessions") {
+                    let rows = history.rows(sessions, defaultSocket: engine?.socket, machines: machines)
+                    let visible = rows.filter { $0.includes(query) }
                     if loading {
                         ProgressView().controlSize(.small).accessibilityLabel("Loading agent sessions")
                     } else if let issue {
                         Text(issue).foregroundStyle(.secondary)
-                    } else if sessions.isEmpty {
-                        Text("No saved agent sessions").foregroundStyle(.secondary)
                     }
-                    ForEach(sessions) { match in
-                        Button {
-                            if let engine { open(match, engine) }
-                        } label: {
-                            Label(match.session.name, systemImage: match.session.isDormant ? "clock" : "terminal")
+                    if rows.isEmpty {
+                        if !loading { Text("No saved agent sessions").foregroundStyle(.secondary) }
+                    } else {
+                        TextField("Find saved session", text: $query)
+                        if visible.isEmpty { Text("No matching sessions").foregroundStyle(.secondary) }
+                        ForEach(visible) { row in
+                            Button {
+                                if let session = row.session, let engine { open(row.entry, session, engine) }
+                            } label: {
+                                VStack(alignment: .leading) {
+                                    Label(row.title, systemImage: row.session?.isDormant == true ? "clock" : "terminal")
+                                    if row.session == nil {
+                                        Text("Saved terminal unavailable").font(.caption).foregroundStyle(.secondary)
+                                    }
+                                }
+                            }
+                            .buttonStyle(.borderless)
+                            .disabled(row.session == nil || engine == nil)
                         }
-                        .buttonStyle(.borderless)
                     }
                 }
                 Section("Saved Agent Hosts") {
@@ -117,7 +142,7 @@ struct WorkspaceAgents: View {
                 let catalog = try await local.sessionCatalog()
                 try Task.checkCancellation()
                 engine = local
-                sessions = history.matches(catalog.sessions, defaultSocket: local.socket)
+                sessions = catalog.sessions
             } catch where !Task.isCancelled {
                 issue = error.localizedDescription
             } catch {}
