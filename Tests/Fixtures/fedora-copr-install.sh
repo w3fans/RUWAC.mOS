@@ -41,6 +41,8 @@ trap cleanup EXIT
 
 # Keep stdout as the machine-readable receipt. Fedora package checks retain GPG verification.
 dnf -y install dnf5-plugins sudo shadow-utils util-linux python3 >&2
+# Retain the RPMs fetched by the real transaction in this disposable container.
+dnf config-manager setopt keepcache=1 >&2
 useradd --create-home fixture
 printf 'fixture ALL=(root) NOPASSWD: /usr/bin/dnf\n' > /etc/sudoers.d/ruwac-fixture
 chmod 0440 /etc/sudoers.d/ruwac-fixture
@@ -51,14 +53,15 @@ fixture_cli() {
     runuser -u fixture -- env XDG_RUNTIME_DIR="$scratch" RUWAC_STATE_FILE="$scratch/state.json" \
         /usr/bin/ruwac --socket "$socket" "$@"
 }
-installed_version() {
-    rpm -q --qf '%{VERSION}\n' "$1"
-}
-
+rpm_identity_format='%{VERSION} %{RELEASE} %{ARCH} %{SHA256HEADER}\n'
 require_installed_scope() {
-    local version=$1 package
+    local version=$1 package identity rpm_version rpm_release rpm_arch header_sha
     for package in "${packages[@]}"; do
-        [[ $(installed_version "$package") == "$version" ]] || return 1
+        identity=$(rpm -q --qf "$rpm_identity_format" "$package") || return 1
+        [[ $identity != *$'\n'* ]] || return 1
+        read -r rpm_version rpm_release rpm_arch header_sha <<< "$identity"
+        [[ $rpm_version == "$version" && $rpm_release == *".fc$fedora_release" &&
+           $rpm_arch == x86_64 && $header_sha =~ ^[0-9a-f]{64}$ ]] || return 1
     done
     if [[ $scope == cli ]]; then
         ! rpm -q ruwac-desktop >/dev/null 2>&1
@@ -145,20 +148,35 @@ current=$(runuser -u fixture -- /bin/bash "$helper" ruwac unused-bootstrap)
 [[ $current == *'Checking the Fedora COPR package update as administrator'* ]]
 [[ $current == *'COPR package is current.'* ]]
 stage=signature-check
+rpm_evidence=()
 for package in "${packages[@]}"; do
     signature=$(rpm -q --qf '%{RSAHEADER:pgpsig}\n' "$package")
     [[ $signature == *'Key ID '* ]]
+    installed=$(rpm -q --qf "$rpm_identity_format" "$package")
+    read -r rpm_version rpm_release rpm_arch header_sha <<< "$installed"
+    filename="$package-$rpm_version-$rpm_release.$rpm_arch.rpm"
+    mapfile -d '' -t cached < <(find /var/cache/libdnf5 -type f -path "*/packages/$filename" -print0)
+    [[ ${#cached[@]} == 1 ]]
+    [[ $(rpm -qp --qf "$rpm_identity_format" "${cached[0]}") == "$installed" ]]
+    rpm --checksig "${cached[0]}" >&2
+    rpm_sha=$(sha256sum "${cached[0]}")
+    rpm_evidence+=("$package" "$rpm_version" "$rpm_release" "$rpm_arch" "$header_sha" "${rpm_sha%% *}")
 done
 stage=receipt
 dnf_version=$(dnf --version)
-python3 - "$fedora_release" "$legacy" "$expected" "${dnf_version%%$'\n'*}" "$scope" "$operation" "$preserved_terminals" "${packages[@]}" <<'PY'
+python3 - "$fedora_release" "$legacy" "$expected" "${dnf_version%%$'\n'*}" "$scope" "$operation" "$preserved_terminals" "${rpm_evidence[@]}" <<'PYTHON'
 import json
 import sys
-fedora_release, legacy, after, dnf, scope, operation, terminal_count, *packages = sys.argv[1:]
+fedora_release, legacy, after, dnf, scope, operation, terminal_count, *rpm_fields = sys.argv[1:]
+keys = ("name", "version", "release", "arch", "header_sha256", "rpm_sha256")
+identities = [dict(zip(keys, rpm_fields[offset:offset + len(keys)], strict=True))
+              for offset in range(0, len(rpm_fields), len(keys))]
 result = {
     "status": "passed", "distribution": f"fedora-{fedora_release}-x86_64", "operation": operation,
+    "fedora_version_id": fedora_release,
     "dnf": dnf, "before": legacy if operation == "upgrade" else None, "after": after,
-    "scope": scope, "packages": packages,
+    "scope": scope, "packages": [rpm["name"] for rpm in identities],
+    "rpm_artifacts": identities,
     "protected_package_state_and_elevated_query": True,
     "gpg_checks_enabled_and_installed_rpm_has_signature_header": True,
 }
@@ -170,4 +188,4 @@ else:
     result["started_with_no_ruwac_packages_or_repo"] = True
     result["installed_cli_started_daemon"] = True
 print(json.dumps(result))
-PY
+PYTHON

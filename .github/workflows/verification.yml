@@ -140,6 +140,7 @@ jobs:
           import json
           import os
           from pathlib import Path
+          import re
           import subprocess
 
           receipt = Path(os.environ["RUNNER_TEMP"]) / "copr-result.json"
@@ -149,6 +150,17 @@ jobs:
                   or result.get("operation") != os.environ["COPR_OPERATION"]
                   or result.get("distribution") != f"fedora-{os.environ['FEDORA_RELEASE']}-x86_64"):
               raise SystemExit("Unexpected Fedora COPR result.")
+          scope = ["ruwac"] if os.environ["PACKAGE_SCOPE"] == "cli" else ["ruwac", "ruwac-desktop"]
+          artifacts = result["rpm_artifacts"]
+          release = os.environ["FEDORA_RELEASE"]
+          if result["fedora_version_id"] != release or [rpm["name"] for rpm in artifacts] != scope:
+              raise SystemExit("Unexpected Fedora RPM scope or release.")
+          for rpm in artifacts:
+              if (rpm["version"] != os.environ["EXPECTED_VERSION"] or rpm["arch"] != "x86_64"
+                      or not rpm["release"].endswith(f".fc{release}")
+                      or any(not re.fullmatch(r"[0-9a-f]{64}", rpm[key])
+                             for key in ("header_sha256", "rpm_sha256"))):
+                  raise SystemExit("Unexpected Fedora RPM identity or digest.")
           result.update(
               source_commit=os.environ["GITHUB_SHA"],
               source_tree=subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"], text=True).strip(),
