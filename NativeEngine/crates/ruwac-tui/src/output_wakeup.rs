@@ -7,7 +7,7 @@ use std::{
     os::unix::net::UnixStream,
     path::Path,
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, AtomicU8, Ordering},
         mpsc::SyncSender,
     },
@@ -25,12 +25,12 @@ pub(super) enum Ingress {
 struct State {
     remaining: AtomicU8,
     pending: AtomicBool,
+    control: Mutex<Option<UnixStream>>,
 }
 
 #[derive(Default)]
 pub(super) struct OutputWake {
     state: Arc<State>,
-    control: Option<UnixStream>,
     reader: Option<JoinHandle<()>>,
 }
 
@@ -46,25 +46,25 @@ impl OutputWake {
         let Ok(control) = stream.try_clone() else {
             return Self::default();
         };
-        let state = Arc::new(State::default());
+        let state = Arc::new(State {
+            control: Mutex::new(Some(control)),
+            ..State::default()
+        });
         let worker = state.clone();
         let reader = std::thread::Builder::new()
             .name("ruwac-output".into())
             .spawn(move || {
                 let _ = read_events(&mut stream, &worker, tx);
-                // Close even while the main thread still owns the control clone.
-                let _ = stream.shutdown(Shutdown::Both);
+                // The worker has stopped reading. Release both descriptors so
+                // the subscription closes while the TUI continues rendering.
+                drop(worker.control.lock().unwrap().take());
             });
         match reader {
             Ok(reader) => Self {
                 state,
-                control: Some(control),
                 reader: Some(reader),
             },
-            Err(_) => {
-                let _ = control.shutdown(Shutdown::Both);
-                Self::default()
-            }
+            Err(_) => Self::default(),
         }
     }
 
@@ -84,7 +84,8 @@ impl OutputWake {
 
 impl Drop for OutputWake {
     fn drop(&mut self) {
-        if let Some(stream) = &self.control {
+        let control = self.state.control.lock().unwrap().take();
+        if let Some(stream) = control {
             let _ = stream.shutdown(Shutdown::Both);
         }
         if let Some(reader) = self.reader.take() {
@@ -274,7 +275,7 @@ mod tests {
     }
 
     #[test]
-    fn rejected_subscription_closes_peer_while_control_clone_is_alive() {
+    fn rejected_subscription_closes_peer_while_wake_is_alive() {
         for invalid in 0..3 {
             let (stream, mut peer) = UnixStream::pair().unwrap();
             peer.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
@@ -313,6 +314,7 @@ mod tests {
         let wake = OutputWake::from_stream(stream, tx);
         server.join().unwrap();
         finished(&wake);
+        assert!(wake.state.control.lock().unwrap().is_none());
     }
 
     #[test]
