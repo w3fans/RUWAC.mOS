@@ -473,6 +473,7 @@ def verify(args, checkpoint):
     python("terminal-input-lifecycle", "Tests/Fixtures/terminal_input.py", engine)
     python("terminal-nested-mouse", "Tests/Fixtures/nested_mouse.py", engine)
     python("terminal-atomic-paste", "Tests/Fixtures/atomic_paste.py", engine)
+    python("remote-fedora-update", "Tests/Fixtures/remote_fedora_update.py", engine)
     python("engine-checkpoint-consistency", "Tests/Fixtures/checkpoint_consistency.py", engine)
     python("terminal-multiplexer-commands", "Tests/Fixtures/multiplexer_commands.py", engine)
     if args.previous_engine:

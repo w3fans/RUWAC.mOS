@@ -179,6 +179,29 @@ impl Remote {
         }
         Ok(v)
     }
+    pub fn update_status(&self) -> io::Result<Value> {
+        let reply = self.exchange(&["update", "status", "--json"], Vec::new())?;
+        if reply["version"] != 0
+            || reply.get("error").is_some()
+            || !reply["result"]["automatic"].is_boolean()
+        {
+            return Err(io::Error::other("remote package update status rejected"));
+        }
+        Ok(reply)
+    }
+
+    pub fn update_apply(&self) -> io::Result<()> {
+        if self.update_status()?["result"]["manual_apply"] != true {
+            return Err(io::Error::other(
+                "the SSH endpoint does not support manual Fedora package updates",
+            ));
+        }
+        if !self.command(true, &["update", "apply"]).status()?.success() {
+            return Err(io::Error::other("remote package update did not complete"));
+        }
+        Ok(())
+    }
+
     pub fn engine_status(&self) -> io::Result<Value> {
         let v = self.exchange(&["engine", "status", "--json"], Vec::new())?;
         if v["version"] != 0

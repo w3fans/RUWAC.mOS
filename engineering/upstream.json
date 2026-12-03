@@ -25,6 +25,7 @@
     }
   },
   "adaptations": {
+    "NativeEngine/crates/ruwac-cli/src/remote.rs": "Adapt explicit remote Fedora apply and read-only package status from primary ed9d7cd3b70769667dcc4d0d5c4ecf7b243e4b16 using the existing authenticated SSH transport. Homebrew remains the local macOS update path.",
     "NativeEngine/crates/ruwac-term/src/lib.rs": "Adopt primary adjacent render palette reuse from 3775675b938ea93788ceb74885f26ebf2986ed47. Verify exact compact indices, combining text and styles against the plain render and restored checkpoint.",
     "scripts/privacy-check.py": "Normalize the repository path before comparing the location of an owner-only policy on macOS.",
     "scripts/test-privacy-check.py": "Unchanged primary synthetic privacy tests.",

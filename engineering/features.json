@@ -208,11 +208,12 @@
       "tests": [
         "Tests/RemoteRUWACSetupTests.swift",
         "Tests/Fixtures/copr_update.py",
+        "Tests/Fixtures/remote_fedora_update.py",
         "Tests/Fixtures/fedora-copr-install.sh",
         "Tests/Fixtures/fedora-copr-terminals.py",
         ".github/workflows/verification.yml"
       ],
-      "acceptance": "Generated DNF5 transactions use the shared zvegelj/apps COPR, retain installed desktop scope and restrict dependencies to enabled Fedora repositories. Migration covers the earlier dedicated COPR and refused elevation. Live Fedora 44 and 45 x86_64 fixtures verified clean CLI installs and separate CLI-only and CLI-plus-desktop updates from 0.4.95 to both 0.4.98 and 0.4.99. Each clean install started the new daemon. All four upgrades for each release retained the original daemon PID, Unix socket and five original pane and process identities. Each original terminal receiver replayed the exact before-and-after input bytes. Every job checked protected DNF state, scoped elevation, the installed package set and its signatures. The shared COPR had no Fedora 44 or 45 aarch64 chroot for this run. The portable fixture also checks the installed desktop package path."
+      "acceptance": "Generated DNF5 transactions use the shared zvegelj/apps COPR, retain installed desktop scope and restrict dependencies to enabled Fedora repositories. Migration covers the earlier dedicated COPR and refused elevation. Live Fedora 44 and 45 x86_64 fixtures verified clean CLI installs and separate CLI-only and CLI-plus-desktop updates from 0.4.95 to both 0.4.98 and 0.4.99. Each clean install started the new daemon. All four upgrades for each release retained the original daemon PID, Unix socket and five original pane and process identities. Each original terminal receiver replayed the exact before-and-after input bytes. Every job checked protected DNF state, scoped elevation, the installed package set and its signatures. The shared COPR had no Fedora 44 or 45 aarch64 chroot for this run. The portable fixture also checks the installed desktop package path. Packaged native verification checks that explicit CLI updates use authenticated SSH, require a positive Fedora manual-apply capability and allocate a remote terminal only for the approved package transaction."
     },
     {
       "id": "MAC-REMMINA-CREDENTIALS",
