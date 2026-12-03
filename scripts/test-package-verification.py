@@ -31,6 +31,31 @@ elif tool == "codesign" and "-dv" in args:
     print("TeamIdentifier=" + ("UNRELATED1" if intel and is_helper and role == "wrong-team" else "ABCD123456"), file=sys.stderr)
 elif tool == "lipo":
     print("arm64" if role == "missing-slice" and "ruwac-macos-rdp" in args[-1] else "arm64 x86_64")
+elif tool == "xcrun" and args[0] == "vtool":
+    assert args[1] == "-arch" and args[3] == "-show-build"
+    arch, binary = args[2], Path(args[-1])
+    assert binary.is_file() and binary.name in {"RUWAC", "ruwac", "ruwac-macos-files", "ruwac-macos-rdp"}
+    if role == "missing-deployment":
+        sys.exit(0)
+    print("Load command 9")
+    if role == "legacy-deployment" and arch == "x86_64":
+        print("      cmd LC_VERSION_MIN_MACOSX")
+        print("  cmdsize 16")
+        print("  version 13.6")
+        print("      sdk 14.0")
+    else:
+        platform = "IOS" if role == "foreign-platform" else "MACOS"
+        minimum = "14.0"
+        if role == "newer-arm-app" and arch == "arm64" and binary.name == "RUWAC":
+            minimum = "14.0.1"
+        if role == "newer-intel-helper" and arch == "x86_64" and binary.name == "ruwac-macos-rdp":
+            minimum = "14.1"
+        if role == "newer-extracted-helper" and "extracted" in binary.parts and arch == "x86_64":
+            minimum = "26.0"
+        if role == "malformed-deployment":
+            minimum = "unknown"
+        print(f"      cmd LC_BUILD_VERSION\n  cmdsize 32\n platform {platform}\n    minos {minimum}")
+        print("      sdk 26.0\n   ntools 1\n     tool LD\n  version 123.0")
 elif tool == "ditto":
     if args[0] == "-c":
         shutil.make_archive(args[-1].removesuffix(".zip"), "zip", root_dir=Path(args[-2]).parent, base_dir="RUWAC.app")
@@ -69,10 +94,14 @@ with tempfile.TemporaryDirectory() as work:
     resource = contents / "Resources/fixture.txt"
     resource.parent.mkdir()
     resource.write_text("original resource")
-    for case in ("good", "wrong-id", "wrong-authority", "wrong-team", "tampered", "altered-resource",
-                 "extra-resource", "missing-ticket", "gatekeeper", "symlink", "missing-slice", "missing-runtime"):
+    deployment_failures = {"missing-deployment", "foreign-platform", "newer-arm-app", "newer-intel-helper",
+                           "newer-extracted-helper", "malformed-deployment"}
+    for case in ("good", "legacy-deployment", "wrong-id", "wrong-authority", "wrong-team", "tampered", "altered-resource",
+                 "extra-resource", "missing-ticket", "gatekeeper", "symlink", "missing-slice", "missing-runtime",
+                 *sorted(deployment_failures)):
         (contents / "Info.plist").write_bytes(plistlib.dumps({
             "CFBundleShortVersionString": "0.4.94",
+            "LSMinimumSystemVersion": "14.0",
             "CFBundleIdentifier": "com.pzb.ruwac.mac.verify" if case == "wrong-id" else "com.pzb.ruwac.mac",
         }))
         if exes[-1].is_symlink():
@@ -87,7 +116,7 @@ with tempfile.TemporaryDirectory() as work:
         result = subprocess.run(["/bin/bash", str(shell), str(app), str(out), "--distribution"],
                                 env={**os.environ, "CANDIDATE_CASE": case, "CANDIDATE_LOG": str(log)},
                                 capture_output=True)
-        if case == "good":
+        if case in {"good", "legacy-deployment"}:
             assert result.returncode == 0, result.stderr
             zip_path = out / "RUWAC-macOS-0.4.94.zip"
             digest, name = zip_path.with_suffix(".zip.sha256").read_text().split()
@@ -95,8 +124,11 @@ with tempfile.TemporaryDirectory() as work:
             calls = log.read_text()
             assert calls.count("--arch arm64 ") == calls.count("--arch x86_64 ") == 8
             assert calls.count("stapler validate") == calls.count("--assess --type execute") == 2
+            assert calls.count("vtool -arch arm64") == calls.count("vtool -arch x86_64") == 8
         else:
             assert result.returncode != 0 and (not out.exists() or not list(out.iterdir())), case
+            if case in deployment_failures:
+                assert b"compatible with the bundle minimum 14.0" in result.stderr, result.stderr
             if case in {"tampered", "altered-resource", "extra-resource"}:
                 assert b"The extracted application differs from the verified bundle." in result.stderr, result.stderr
         print(f"{case} passed")

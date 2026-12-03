@@ -25,24 +25,58 @@ verify_universal_binary() {
   esac
 }
 
+check_macos_deployment() {
+  local file="$1" arch="$2" supported="$3" commands
+  commands="$(/usr/bin/xcrun vtool -arch "$arch" -show-build "$file")" || return 1
+  if ! /usr/bin/awk -v supported="$supported" '
+    $1 == "cmd" {
+      current = $2
+      commands++
+    }
+    current == "LC_BUILD_VERSION" && $1 == "platform" { platform = $2 }
+    current == "LC_BUILD_VERSION" && $1 == "minos" { minimum = $2 }
+    current == "LC_VERSION_MIN_MACOSX" && $1 == "version" { minimum = $2 }
+    END {
+      if (commands != 1 || (current != "LC_VERSION_MIN_MACOSX" &&
+          (current != "LC_BUILD_VERSION" || platform != "MACOS"))) exit 1
+      version = "^[0-9]+[.][0-9]+([.][0-9]+)?$"
+      if (minimum !~ version || supported !~ version) exit 1
+      split(minimum, observed, "[.]")
+      split(supported, declared, "[.]")
+      for (i = 1; i <= 3; i++) {
+        if (observed[i] + 0 > declared[i] + 0) exit 1
+        if (observed[i] + 0 < declared[i] + 0) exit 0
+      }
+    }
+  ' <<< "$commands"; then
+    echo "$(basename "$file") ($arch) has no macOS deployment target compatible with the bundle minimum $supported." >&2
+    return 1
+  fi
+}
+
 check_distribution() {
-  local bundle="$1" identity detail team helper
+  local bundle="$1" identity minimum detail team helper
   /usr/bin/codesign --verify --deep --strict "$bundle"
   identity="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$bundle/Contents/Info.plist")"
   [[ "$identity" == com.pzb.ruwac.mac ]] || { echo 'Expected the production RUWAC bundle.' >&2; return 1; }
+  minimum="$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$bundle/Contents/Info.plist")" || return 1
   verify_universal_binary "$bundle/Contents/MacOS/RUWAC"
   # codesign display selects a single architecture. Inspect the identity and runtime
   # flags independently for each signed slice of the app and its native helpers.
-  local arch signed target
+  local arch signed target binary
   local -a targets=("$bundle")
   for helper in "${helpers[@]}"; do targets+=("$bundle/Contents/Helpers/$helper"); done
   team=""
   for target in "${targets[@]}"; do
-    if [[ "$target" != "$bundle" ]]; then
+    binary="$target"
+    if [[ "$target" == "$bundle" ]]; then
+      binary="$bundle/Contents/MacOS/RUWAC"
+    else
       verify_universal_binary "$target"
       /usr/bin/codesign --verify --strict --all-architectures "$target"
     fi
     for arch in arm64 x86_64; do
+      check_macos_deployment "$binary" "$arch" "$minimum" || return 1
       detail="$(/usr/bin/codesign -dv --verbose=4 --arch "$arch" "$target" 2>&1)"
       /usr/bin/grep -q '^Authority=Developer ID Application:' <<< "$detail"
       /usr/bin/grep -Eq '^CodeDirectory .*flags=0x[[:xdigit:]]+\(([^,()]*,)*runtime(,[^,()]*)*\)' <<< "$detail"
