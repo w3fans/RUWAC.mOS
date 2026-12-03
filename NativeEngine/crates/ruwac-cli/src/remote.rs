@@ -232,20 +232,22 @@ impl Remote {
         Ok(v)
     }
     pub fn attach(&self, session: &str) -> io::Result<()> {
-        self.attach_with_options(session, None, false)
+        self.attach_with_options(session, None, None, false)
     }
     pub fn attach_with_options(
         &self,
         session: &str,
         window: Option<&str>,
+        pane: Option<&str>,
         viewer: bool,
     ) -> io::Result<()> {
         if !ruwac_protocol::valid_id(session, "session")
             || window.is_some_and(|w| !ruwac_protocol::valid_id(w, "window"))
+            || pane.is_some_and(|p| !ruwac_protocol::valid_id(p, "pane"))
         {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                "invalid session ID",
+                "invalid session, window or pane ID",
             ));
         }
         if viewer {
@@ -262,6 +264,9 @@ impl Remote {
         let mut args = vec!["attach", "--session", session];
         if let Some(window) = window {
             args.extend(["--window", window]);
+        }
+        if let Some(pane) = pane {
+            args.extend(["--pane", pane]);
         }
         if viewer {
             args.push("--viewer");

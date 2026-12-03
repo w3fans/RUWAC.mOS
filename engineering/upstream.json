@@ -25,6 +25,7 @@
     }
   },
   "adaptations": {
+    "NativeEngine/crates/ruwac-tui/src/lib.rs": "Prepare the macOS transport for preserved-engine exact pane navigation from primary 6e3bccd1d85d29e9fa53d0cf319add8b21659245. Select a verified live pane on the attached client without changing shared focus.",
     "NativeEngine/crates/ruwac-term/src/lib.rs": "Adopt primary adjacent render palette reuse from 3775675b938ea93788ceb74885f26ebf2986ed47. Verify exact compact indices, combining text and styles against the plain render and restored checkpoint.",
     "scripts/privacy-check.py": "Normalize the repository path before comparing the location of an owner-only policy on macOS.",
     "scripts/test-privacy-check.py": "Unchanged primary synthetic privacy tests.",

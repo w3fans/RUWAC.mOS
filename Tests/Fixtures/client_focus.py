@@ -168,8 +168,18 @@ def main():
                 admin.call('pane.select', {'pane': tui_session['pane']})
                 for pane in [tui_session['pane'], tui_other['pane']]:
                     admin.call('pane.wait', {'pane': pane, 'contains': 'READY', 'timeout_ms': 5000})
+                attach_args = [str(binary), '--socket', str(socket), 'attach', '--session', tui_session['session']]
+                refused = subprocess.run(attach_args + ['--pane', foreign['pane'], '--viewer'],
+                                         capture_output=True, env=env, timeout=10)
+                assert refused.returncode != 0 and b'does not belong' in refused.stderr
+                refused = subprocess.run(attach_args + ['--pane', tui_other['pane'], '--window', window_c['window'], '--viewer'],
+                                         capture_output=True, env=env, timeout=10)
+                assert refused.returncode != 0 and b'selected window' in refused.stderr
+                refused = subprocess.run(attach_args + ['--pane', tui_other['pane']],
+                                         capture_output=True, env=env, timeout=10)
+                assert refused.returncode != 0 and b'requires --viewer' in refused.stderr
                 terminals = []
-                output = [bytearray(), bytearray()]
+                output = [bytearray() for _ in range(3)]
 
                 def drain(fd, index):
                     while True:
@@ -187,10 +197,10 @@ def main():
                     fcntl.ioctl(0, termios.TIOCSCTTY, 0)
 
                 try:
-                    for index in range(2):
+                    for options in ([], [], ['--pane', tui_other['pane'], '--viewer']):
                         master, slave = pty.openpty()
                         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 30, 100, 0, 0))
-                        process = subprocess.Popen([str(binary), '--socket', str(socket), 'attach', '--session', tui_session['session']],
+                        process = subprocess.Popen(attach_args + options,
                                                    stdin=slave, stdout=slave, stderr=slave,
                                                    env=env, preexec_fn=controlling_terminal)
                         os.close(slave)
@@ -205,6 +215,10 @@ def main():
                     eventually(lambda: (root / 'tui-a.bin').read_bytes() == b'SECOND_TUI', 10)
                     assert (root / 'tui-b.bin').read_bytes() == b'FIRST_TUI'
                     record('FOCUS-TWO-REAL-TUI-PREFIX-AND-INPUT')
+                    os.write(terminals[2][1], b'EXACT_TUI')
+                    eventually(lambda: (root / 'tui-b.bin').read_bytes() == b'FIRST_TUIEXACT_TUI', 10)
+                    assert (root / 'tui-a.bin').read_bytes() == b'SECOND_TUI'
+                    record('FOCUS-INITIAL-EXACT-PANE-AND-FOREIGN-REFUSAL')
                 finally:
                     for process, fd in reversed(terminals):
                         if process.poll() is None:

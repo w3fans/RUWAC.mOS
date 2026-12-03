@@ -2001,6 +2001,16 @@ pub fn attach_with_role(
     window: Option<&str>,
     viewer: bool,
 ) -> io::Result<()> {
+    attach_target(socket, session, window, None, viewer)
+}
+
+pub fn attach_target(
+    socket: &Path,
+    session: &str,
+    window: Option<&str>,
+    pane: Option<&str>,
+    viewer: bool,
+) -> io::Result<()> {
     STOP.store(false, Ordering::Relaxed);
     let config = Config::load()?;
     let mut s = verified_connect(socket)?;
@@ -2036,7 +2046,25 @@ pub fn attach_with_role(
             "This daemon cannot attach a non-sizing viewer; update it or choose an ordinary attachment explicitly",
         ));
     }
-    if let Some(window) = window {
+    let target_window = if let Some(pane) = pane {
+        let target = panes
+            .as_array()
+            .and_then(|rows| rows.iter().find(|row| row["id"].as_str() == Some(pane)))
+            .filter(|row| row["ended"] == false && row["restored"] != true)
+            .and_then(|row| row["window"].as_str())
+            .ok_or_else(|| {
+                io::Error::other("Requested live pane does not belong to the selected session")
+            })?;
+        if window.is_some_and(|window| window != target) {
+            return Err(io::Error::other(
+                "Requested pane does not belong to the selected window",
+            ));
+        }
+        Some(target)
+    } else {
+        window
+    };
+    if let Some(window) = target_window {
         if !ruwac_protocol::valid_id(window, "window")
             || !call(&mut s, "window.list", json!({"session":session}))?
                 .as_array()
@@ -2046,6 +2074,13 @@ pub fn attach_with_role(
                 "Requested window does not belong to the selected session",
             ));
         }
+    }
+    let shared_sizing_error = "Exact pane attachment on a shared-sizing session requires --viewer";
+    if pane.is_some()
+        && !viewer
+        && call(&mut s, "session.size", json!({"session":session}))?["policy"] != "controller_owned"
+    {
+        return Err(io::Error::other(shared_sizing_error));
     }
     // The native workspace needs the final frame and persistent daemon history.
     // An ordinary TUI still uses the alternate screen and retires completed panes.
@@ -2070,8 +2105,14 @@ pub fn attach_with_role(
     )?;
     let desktop_sizing = attached["size_policy"] == "controller_owned"
         && std::env::var("RUWAC_DESKTOP_SIZING").as_deref() == Ok("1");
-    if let Some(window) = window {
+    if pane.is_some() && attached["size_role"] != "viewer" {
+        return Err(io::Error::other(shared_sizing_error));
+    }
+    if let Some(window) = target_window {
         call(&mut s, "window.select", json!({"window":window}))?;
+    }
+    if let Some(pane) = pane {
+        call(&mut s, "pane.select", json!({"pane":pane}))?;
     }
     let (tx, rx) = mpsc::sync_channel(64);
     let output_wake = output_wakeup::OutputWake::new(socket, tx.clone());
@@ -2100,6 +2141,9 @@ pub fn attach_with_role(
     let mut prefix = false;
     let mut mode = Mode::Live;
     let mut snapshot = call(&mut s, "client.render", json!({}))?;
+    if pane.is_some_and(|pane| snapshot["active_pane"].as_str() != Some(pane)) {
+        return Err(io::Error::other("Requested pane became unavailable during attachment"));
+    }
     let desktop_copy = cfg!(target_os = "macos")
         && std::env::var("RUWAC_DESKTOP_COPY").as_deref() == Ok("1");
     if desktop_sizing || desktop_copy {

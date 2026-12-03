@@ -37,7 +37,8 @@
       "tests": [
         "Tests/WorkspaceInventoryTests.swift",
         "Tests/Fixtures/client_focus.py"
-      ]
+      ],
+      "acceptance": "An exact live pane can be selected at terminal attachment on its own engine, without sending input to the other pane or accepting a pane from a different session or window."
     },
     {
       "id": "C04",
