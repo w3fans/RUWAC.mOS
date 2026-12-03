@@ -252,6 +252,7 @@ fn send_output(
             "certificate": certificate,
             "handovers": state.handovers,
             "transportGeneration": state.generation,
+            "remoteGraphicsAvailable": state.remote_graphics_generation == Some(state.generation),
         });
         (state.frame.take(), status, state.bridge.clone())
     };

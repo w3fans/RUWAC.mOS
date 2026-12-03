@@ -320,7 +320,7 @@ final class WorkspaceAPI {
         let remotes = desktopViews.compactMap { tab, _ -> (String, WorkspaceEvents.RDP)? in
             guard let worker = tab.state.desktop else { return nil }
             return (Self.id("view", tab.id), .init(phase: worker.phase == "ready" ? "disconnected" : worker.phase,
-                                                  frameAvailable: worker.frame != nil))
+                                                  frameAvailable: worker.hasRemoteFrame))
         }
         return .init(tabs: Dictionary(tabs, uniquingKeysWith: { first, _ in first }),
                      focus: inputFocus(in: active).map { Self.id("view", $0.id) },

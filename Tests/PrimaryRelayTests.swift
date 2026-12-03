@@ -22,6 +22,7 @@ struct PrimaryRelayTests {
         try worker.start(settings: settings, password: "generated-local-only")
         try await wait("authenticated RDP framebuffer") { worker.phase == "connected" && worker.frame != nil }
         let image = try #require(worker.frame)
+        #expect(worker.hasRemoteFrame)
 
         let root = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }

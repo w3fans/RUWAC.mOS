@@ -43,6 +43,7 @@ class Worker:
         self.child = subprocess.Popen([executable], stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0)
         self.buffer = bytearray()
         self.transport_generation = 0
+        self.remote_graphics_available = False
         self.send(0, json.dumps(configuration).encode())
 
     def __enter__(self):
@@ -95,7 +96,10 @@ class Worker:
             while time.monotonic() < deadline:
                 kind, value = self.next_packet(deadline)
                 if kind == 0:
-                    self.transport_generation = value.get("transportGeneration", self.transport_generation)
+                    if "transportGeneration" in value:
+                        self.transport_generation = value["transportGeneration"]
+                        assert isinstance(value["remoteGraphicsAvailable"], bool)
+                        self.remote_graphics_available = value["remoteGraphicsAvailable"]
                     statuses.append((value.get("phase"), self.transport_generation, value.get("message")))
                 if predicate(kind, value):
                     return value
@@ -150,6 +154,8 @@ def verify_reconnect(worker_executable, server_executable, certificate_root, con
                               and value["transportGeneration"] > previous_generation)
                 for frame_index in range(1, 4):
                     frame = client.expect(lambda kind, value: kind == 16)
+                    assert client.transport_generation > previous_generation
+                    assert client.remote_graphics_available
                     dimensions = struct.unpack_from(">HH", frame)
                     assert dimensions == size and len(frame) == 4 + 4 * size[0] * size[1], (
                         cycle, frame_index, dimensions
@@ -182,6 +188,7 @@ def verify(worker_executable, server_executable):
                 review = untrusted.expect(lambda kind, value: kind == 0 and value.get("certificate"))
                 token = review["certificate"]["token"]
                 assert review["certificate"]["validNow"]
+                assert not untrusted.remote_graphics_available
             print("Untrusted certificate surfaced for endpoint-bound approval", flush=True)
 
             with Worker(worker_executable, {**config, "trust": token}) as client:
@@ -189,6 +196,7 @@ def verify(worker_executable, server_executable):
                 width, height = struct.unpack_from(">HH", frame)
                 assert (width, height) == (320, 180) and len(frame) == 4 + 4 * width * height
                 assert any(frame[4:])
+                assert client.remote_graphics_available
                 client.command(kind="focus", active=True)
                 client.command(kind="key", scan=30, extended=False, down=True)
                 client.command(kind="key", scan=30, extended=False, down=False)

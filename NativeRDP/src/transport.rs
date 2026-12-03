@@ -249,6 +249,7 @@ struct State {
     connection_attempt: u64,
     phase: String,
     frame: Option<Frame>,
+    remote_graphics_generation: Option<u64>,
     frames: u64,
     connected_since: Option<std::time::Instant>,
     reconnect_attempt: u32,
@@ -1061,8 +1062,12 @@ async fn run_session(
             .await;
             return Ok(());
         }
+        let mut received_pdu = false;
         let mut outputs = tokio::select! {
-         pdu=reader.read_pdu()=>{let(action,bytes)=pdu.map_err(|_|"RDP stream disconnected".to_string())?;if action==ironrdp::pdu::Action::X224{if let Ok(ctx)=ironrdp::pdu::mcs::decode_send_data_indication(&bytes){if p.graphics && ctx.channel_id==io_channel {
+         pdu=reader.read_pdu()=>{
+            let(action,bytes)=pdu.map_err(|_|"RDP stream disconnected".to_string())?;
+            received_pdu = true;
+            if action==ironrdp::pdu::Action::X224{if let Ok(ctx)=ironrdp::pdu::mcs::decode_send_data_indication(&bytes){if p.graphics && ctx.channel_id==io_channel {
                 if let Some(plan)=crate::handover::parse(ctx.user_data)? {
                     {let mut st=state.lock().unwrap();st.handovers+=1;st.handover=Some(Arc::new(plan));}return Ok(());
                 }
@@ -1153,6 +1158,11 @@ async fn run_session(
                 }
                 ActiveStageOutput::GraphicsUpdate(rect) => {
                     let mut st = state.lock().unwrap();
+                    // A remote bitmap strip counts before a full desktop has been
+                    // decoded. Local input redraws do not establish remote readiness.
+                    if received_pdu || gfx_changed {
+                        st.remote_graphics_generation = Some(st.generation);
+                    }
                     st.reactivating = false;
                     st.desktop_size = Some((image.width(), image.height()));
                     let dimensions = (image.width(), image.height());

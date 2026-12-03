@@ -24,6 +24,7 @@ private struct RDPWorkerStatus: Decodable, Sendable {
     let clipboardStatus: String?
     let handovers: Int?
     let transportGeneration: Int?
+    let remoteGraphicsAvailable: Bool?
 }
 
 private struct RDPWorkerConfiguration: Encodable {
@@ -131,6 +132,8 @@ final class RDPWorker {
 
     let selectionRelay = PrimaryRelay()
     private(set) var frame: CGImage?
+    private var remoteGraphicsAvailable = false
+    var hasRemoteFrame: Bool { remoteGraphicsAvailable && frame != nil }
     private(set) var phase = "ready"
     private(set) var message = ""
     private(set) var certificate: RDPCertificateReview?
@@ -265,6 +268,7 @@ final class RDPWorker {
         input = nil
         output = nil
         frame = nil
+        remoteGraphicsAvailable = false
         certificate = nil
         clipboardIssue = nil
         incomingClipboard = nil
@@ -301,8 +305,14 @@ final class RDPWorker {
         if let clipboardStatus = status.clipboardStatus { self.clipboardIssue = clipboardStatus }
         if let handovers = status.handovers { self.handovers = handovers }
         if let transportGeneration = status.transportGeneration {
-            if transportGeneration != self.transportGeneration { frame = nil }
+            if transportGeneration != self.transportGeneration {
+                frame = nil
+                remoteGraphicsAvailable = false
+            }
             self.transportGeneration = transportGeneration
+            if let remoteGraphicsAvailable = status.remoteGraphicsAvailable {
+                self.remoteGraphicsAvailable = remoteGraphicsAvailable
+            }
         }
     }
 
