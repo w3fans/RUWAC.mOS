@@ -179,6 +179,22 @@ impl Remote {
         }
         Ok(v)
     }
+    pub fn engine_activate(&self) -> io::Result<Value> {
+        let v = self.exchange(&["engine", "activate", "--json"], Vec::new())?;
+        let result = &v["result"];
+        let socket = &result["socket"];
+        if v["version"] != 0
+            || result["running"] != true
+            || !result["running_engine"].is_string()
+            || !socket.is_string()
+            || &result["machine"]["route_for_new_sessions"] != socket
+        {
+            return Err(io::Error::other(
+                "remote updated engine activation was not confirmed",
+            ));
+        }
+        Ok(v)
+    }
     pub fn engine_status(&self) -> io::Result<Value> {
         let v = self.exchange(&["engine", "status", "--json"], Vec::new())?;
         if v["version"] != 0

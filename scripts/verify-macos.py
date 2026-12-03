@@ -474,6 +474,10 @@ def verify(args, checkpoint):
     python("terminal-nested-mouse", "Tests/Fixtures/nested_mouse.py", engine)
     python("terminal-atomic-paste", "Tests/Fixtures/atomic_paste.py", engine)
     python("engine-checkpoint-consistency", "Tests/Fixtures/checkpoint_consistency.py", engine)
+    python("engine-activate", "Tests/Fixtures/engine_activate.py", "--binary", engine)
+    if args.previous_engine:
+        python("engine-activate-previous", "Tests/Fixtures/engine_activate.py", "--binary", engine,
+               "--legacy", args.previous_engine)
     python("terminal-multiplexer-commands", "Tests/Fixtures/multiplexer_commands.py", engine)
     if args.previous_engine:
         python("terminal-multiplexer-commands-previous", "Tests/Fixtures/multiplexer_commands.py",

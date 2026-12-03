@@ -269,8 +269,10 @@
         "scripts/build-compatibility-engines.py",
         "scripts/test-compatibility-engines.py",
         "Tests/WorkspaceInventoryTests.swift",
-        "Tests/WorkspaceAPITests.swift"
-      ]
+        "Tests/WorkspaceAPITests.swift",
+        "Tests/Fixtures/engine_activate.py"
+      ],
+      "acceptance": "Local and SSH engine activation selects the installed per-user route for new work. The packaged fixture checks refusal of an explicitly selected socket or checkpoint and preserves an existing terminal. The previous-engine fixture repeats activation with a live terminal on the older engine."
     },
     {
       "id": "MAC-KEYBOARD",
