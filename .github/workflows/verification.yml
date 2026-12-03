@@ -100,12 +100,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # Pin the official Quay Linux/amd64 manifests used by the receipts.
         fedora:
           - release: 44
-            image: quay.io/fedora/fedora@sha256:af29a17808b9054b871db988171f0c6c6186306d5817bc2e60c3d257564634e4
+            image: quay.io/fedora/fedora@sha256:0d20d0a79fafce3ba8f0d2fa14709c575f3bff7c97669314cba41e569cccdce6
             artifact_prefix: fedora-copr
           - release: 45
-            image: quay.io/fedora/fedora@sha256:d4eed00dd63f7975730f283eecf48401025802f2f1f2c5f584b3c5340196b550
+            image: quay.io/fedora/fedora@sha256:0a940cbcff2f31d8c76a68baf0fe7271a46cc543823c8b4ff980e6ca9afebedb
             artifact_prefix: fedora45-copr
         transaction:
           - operation: install
@@ -175,7 +176,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     env:
-      FEDORA_IMAGE: quay.io/fedora/fedora@sha256:af29a17808b9054b871db988171f0c6c6186306d5817bc2e60c3d257564634e4
+      FEDORA_IMAGE: quay.io/fedora/fedora@sha256:0d20d0a79fafce3ba8f0d2fa14709c575f3bff7c97669314cba41e569cccdce6
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
