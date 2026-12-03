@@ -6,6 +6,10 @@ on:
     branches: [main]
   workflow_dispatch:
     inputs:
+      privacy_base:
+        description: Optional full commit from official main for the outgoing privacy audit
+        type: string
+        default: ""
       fedora_secret_service:
         description: Run the Fedora Secret Service packaged-reader fixture
         type: boolean
@@ -80,7 +84,22 @@ jobs:
       - name: Verify public inventory, history and workflows
         env:
           EVENT_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          MANUAL_PRIVACY_BASE: ${{ github.event_name == 'workflow_dispatch' && inputs.privacy_base || '' }}
         run: |
+          if [[ -n "$MANUAL_PRIVACY_BASE" ]]; then
+            [[ "$MANUAL_PRIVACY_BASE" =~ ^[0-9a-f]{40}$ && "$MANUAL_PRIVACY_BASE" != 0000000000000000000000000000000000000000 ]] || {
+              echo 'Use a full, nonzero published commit for privacy_base.' >&2
+              exit 1
+            }
+            git fetch --no-tags https://github.com/w3fans/RUWAC.mOS.git refs/heads/main
+            if ! git merge-base --is-ancestor "$MANUAL_PRIVACY_BASE" FETCH_HEAD ||
+               ! git merge-base --is-ancestor "$MANUAL_PRIVACY_BASE" HEAD; then
+              echo 'privacy_base must be an ancestor of official main and the candidate.' >&2
+              exit 1
+            fi
+            EVENT_BASE="$MANUAL_PRIVACY_BASE"
+            echo "Auditing the outgoing snapshot range from $EVENT_BASE to $(git rev-parse HEAD)."
+          fi
           git diff --check HEAD^ HEAD
           python3 -B scripts/test-package-verification.py
           python3 -B scripts/test-install-verification.py

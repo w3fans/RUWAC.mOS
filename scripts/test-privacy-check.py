@@ -4,11 +4,13 @@ import importlib.util
 import json
 import os
 import random
+import shlex
 from runpy import run_path
 import string
 import subprocess
 from pathlib import Path
 import tempfile
+import textwrap
 import unittest
 import uuid
 
@@ -86,6 +88,42 @@ class PrivacyTests(unittest.TestCase):
 
 
 class EngineeringInventoryTests(unittest.TestCase):
+    def test_manual_workflow_base_requires_both_published_and_candidate_ancestry(self):
+        workflow = (Path(__file__).resolve().parents[1] / '.github/workflows/verification.yml').read_text()
+        start = workflow.index('          if [[ -n "$MANUAL_PRIVACY_BASE" ]]; then')
+        end = workflow.index('          git diff --check HEAD^ HEAD', start)
+        shell = textwrap.dedent(workflow[start:end]) + 'git rev-parse "$EVENT_BASE"'
+
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            official, candidate = directory / 'official', directory / 'candidate'
+            subprocess.run(['git', 'init', '-qb', 'main', official], check=True)
+
+            def git(root, *args):
+                return subprocess.check_output(['git', '-C', root, *args], text=True,
+                                               stderr=subprocess.DEVNULL).strip()
+
+            def commit(root, message):
+                git(root, '-c', 'user.name=Generated fixture', '-c', 'user.email=fixture@example.test',
+                    '-c', 'commit.gpgSign=false', 'commit', '--allow-empty', '-qm', message)
+                return git(root, 'rev-parse', 'HEAD')
+
+            common = commit(official, 'Generated published baseline')
+            subprocess.run(['git', 'clone', '--quiet', official, candidate], check=True)
+            unpublished = commit(candidate, 'Generated candidate')
+            other = commit(official, 'Generated later upstream commit')
+            shell = shell.replace('https://github.com/w3fans/RUWAC.mOS.git', shlex.quote(str(official)))
+
+            for base, expected in (('', True), (common, True), (unpublished, False),
+                                   (other, False), ('0' * 40, False), ('main', False)):
+                with self.subTest(base=base):
+                    result = subprocess.run(['bash', '-eu', '-c', shell], cwd=candidate, text=True,
+                                            env={**os.environ, 'MANUAL_PRIVACY_BASE': base, 'EVENT_BASE': common},
+                                            capture_output=True)
+                    self.assertEqual(result.returncode == 0, expected, result.stderr)
+                    if expected:
+                        self.assertEqual(result.stdout.splitlines()[-1], common)
+
     def test_feature_register_refuses_shadowed_acceptance(self):
         read = run_path(str(Path(__file__).with_name("public-files.py")))["read_engineering_json"]
         with tempfile.TemporaryDirectory() as temp:
