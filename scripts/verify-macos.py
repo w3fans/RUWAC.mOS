@@ -507,7 +507,12 @@ def verify(args, checkpoint):
     if any(hash_file(path) != compatibility_hashes[name] for name, path in compatibility.items()):
         raise RuntimeError("A compatibility executable changed during verification.")
     resources_sha256 = verify_app_resources(source, tested_app, app, unpacked / "RUWAC.app")
+    notices_path = Path("Contents/Resources/NativeHelperNotices.zip")
+    notices_sha256 = hash_file(helpers / notices_path.name)
+    if any(hash_file(bundle / notices_path) != notices_sha256 for bundle in (tested_app, app, unpacked / "RUWAC.app")):
+        raise RuntimeError("The bundled native helper notices differ from the generated build notices.")
     receipt = {
+        "native_helper_notices_sha256": notices_sha256,
         "compatibility_executables_sha256": compatibility_hashes,
         "driver_sha256": checkpoint["driver_sha256"], "resources_sha256": resources_sha256,
         "schema": 1, "status": "passed", "source_commit": commit, "source_tree": tree, "source_archive_sha256": hash_file(snapshot),

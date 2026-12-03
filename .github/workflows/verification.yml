@@ -83,6 +83,7 @@ jobs:
         run: |
           git diff --check HEAD^ HEAD
           python3 -B scripts/test-package-verification.py
+          python3 -B scripts/test-native-helper-notices.py
           python3 -B scripts/test-install-verification.py
           python3 -B scripts/public-files.py --tracked
           python3 -B scripts/test-compatibility-engines.py

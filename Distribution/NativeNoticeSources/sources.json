@@ -1,0 +1,32 @@
+{
+  "asn1-rs-impl@0.2.0": {
+    "repository": "https://github.com/rusticata/asn1-rs",
+    "revision": "a20e5f7319c896737ad0f2557037817b91ad854f",
+    "crate_path": "impl",
+    "files": {
+      "LICENSE-APACHE": {
+        "path": "Distribution/NativeNoticeSources/asn1-rs-impl-0.2.0/LICENSE-APACHE",
+        "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+      },
+      "LICENSE-MIT": {
+        "path": "Distribution/NativeNoticeSources/asn1-rs-impl-0.2.0/LICENSE-MIT",
+        "sha256": "a5c61b93b6ee1d104af9920cf020ff3c7efe818e31fe562c72261847a728f513"
+      }
+    }
+  },
+  "ironrdp-bulk@0.1.1": {
+    "repository": "https://github.com/Devolutions/IronRDP",
+    "revision": "e3dc0e70d04253d0f881e051c653fb8cb6403281",
+    "crate_path": "crates/ironrdp-bulk",
+    "files": {
+      "LICENSE-APACHE": {
+        "path": "NativeRDP/vendor/ironrdp-pdu/LICENSE-APACHE",
+        "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+      },
+      "LICENSE-MIT": {
+        "path": "NativeRDP/vendor/ironrdp-pdu/LICENSE-MIT",
+        "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+      }
+    }
+  }
+}

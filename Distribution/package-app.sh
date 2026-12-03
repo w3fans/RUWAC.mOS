@@ -27,6 +27,11 @@ verify_universal_binary() {
 
 check_distribution() {
   local bundle="$1" identity detail team helper
+  local notices="$bundle/Contents/Resources/NativeHelperNotices.zip"
+  [[ -f "$notices" && -s "$notices" && ! -L "$notices" ]] || {
+    echo 'The distribution bundle is missing its native helper notices.' >&2
+    return 1
+  }
   /usr/bin/codesign --verify --deep --strict "$bundle"
   identity="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$bundle/Contents/Info.plist")"
   [[ "$identity" == com.pzb.ruwac.mac ]] || { echo 'Expected the production RUWAC bundle.' >&2; return 1; }

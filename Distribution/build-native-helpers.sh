@@ -18,15 +18,23 @@ if [[ "$mode" == --native ]]; then
   case "$target" in aarch64-apple-darwin|x86_64-apple-darwin) ;; *) exit 2 ;; esac
   targets=("$target")
 fi
-for target in "${targets[@]}"; do
-  "$cargo" build --locked --release --manifest-path "$root/NativeRDP/Cargo.toml" --target "$target"
-  "$cargo" build --locked --release --manifest-path "$root/NativeFiles/Cargo.toml" --target "$target"
-  "$cargo" build --locked --release --manifest-path "$root/NativeEngine/Cargo.toml" --target "$target" -p ruwac-cli
-done
-
 mkdir -p "$1"
 work="$(mktemp -d "$1/.native-helpers.XXXXXXXX")"
-trap 'rmdir "$work" 2>/dev/null || true' EXIT
+trap 'rm -rf "$work"' EXIT
+build_helper() {
+  local project="$1" binary="$2" target
+  shift 2
+  local manifest="$root/$project/Cargo.toml"
+  for target in "${targets[@]}"; do
+    "$cargo" build --locked --release --manifest-path "$manifest" --target "$target" \
+      --message-format=json-render-diagnostics "$@" > "$work/$binary.$target.jsonl"
+  done
+  "$cargo" metadata --locked --format-version 1 --manifest-path "$manifest" > "$work/$binary.metadata"
+}
+build_helper NativeRDP ruwac-macos-rdp
+build_helper NativeFiles ruwac-macos-files
+build_helper NativeEngine ruwac -p ruwac-cli
+
 for binary in ruwac-macos-rdp ruwac-macos-files ruwac; do
   if [[ "$mode" == --native ]]; then
     cp "$CARGO_TARGET_DIR/${targets[0]}/release/$binary" "$work/$binary"
@@ -37,5 +45,9 @@ for binary in ruwac-macos-rdp ruwac-macos-files ruwac; do
     [[ " $arches " == *" arm64 "* && " $arches " == *" x86_64 "* ]]
   fi
   chmod 755 "$work/$binary"
-  mv "$work/$binary" "$1/$binary"
+done
+
+python3 "$root/Distribution/native-helper-notices.py" collect "$root" "$work" "$work" "$work/NativeHelperNotices.zip"
+for artifact in ruwac-macos-rdp ruwac-macos-files ruwac NativeHelperNotices.zip; do
+  mv "$work/$artifact" "$1/$artifact"
 done

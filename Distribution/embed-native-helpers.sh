@@ -19,6 +19,14 @@ if [[ "$cli_version" != "$RUWAC_PORT_VERSION" ]]; then
   exit 1
 fi
 
+notices="$helpers/NativeHelperNotices.zip"
+if [[ ! -s "$notices" ]]; then
+  echo 'error: Rebuild the native helpers to generate their notice archive.' >&2
+  exit 1
+fi
+
+python3 "$PROJECT_DIR/Distribution/native-helper-notices.py" verify-helpers "$helpers" "$notices"
+
 destination="$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Helpers"
 read -r -a targets <<< "$ARCHS"
 mkdir -p "$destination"
@@ -34,3 +42,8 @@ for binary in ruwac-macos-rdp ruwac-macos-files ruwac; do
   /usr/bin/codesign --force --sign - --options runtime "$destination/$binary.tmp"
   mv -f "$destination/$binary.tmp" "$destination/$binary"
 done
+
+resources="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH"
+mkdir -p "$resources"
+install -m 644 "$notices" "$resources/NativeHelperNotices.zip.tmp"
+mv -f "$resources/NativeHelperNotices.zip.tmp" "$resources/NativeHelperNotices.zip"

@@ -70,7 +70,8 @@ with tempfile.TemporaryDirectory() as work:
     resource.parent.mkdir()
     resource.write_text("original resource")
     for case in ("good", "wrong-id", "wrong-authority", "wrong-team", "tampered", "altered-resource",
-                 "extra-resource", "missing-ticket", "gatekeeper", "symlink", "missing-slice", "missing-runtime"):
+                 "extra-resource", "missing-ticket", "gatekeeper", "symlink", "missing-slice", "missing-runtime",
+                 "missing-notices"):
         (contents / "Info.plist").write_bytes(plistlib.dumps({
             "CFBundleShortVersionString": "0.4.94",
             "CFBundleIdentifier": "com.pzb.ruwac.mac.verify" if case == "wrong-id" else "com.pzb.ruwac.mac",
@@ -82,6 +83,11 @@ with tempfile.TemporaryDirectory() as work:
         if case == "symlink":
             exes[-1].unlink()
             exes[-1].symlink_to(exes[1])
+        notices = contents / "Resources/NativeHelperNotices.zip"
+        if case == "missing-notices":
+            notices.unlink()
+        else:
+            notices.write_text("generated notice archive fixture")
         out = root / case
         log = root / f"{case}.log"
         result = subprocess.run(["/bin/bash", str(shell), str(app), str(out), "--distribution"],
@@ -97,6 +103,8 @@ with tempfile.TemporaryDirectory() as work:
             assert calls.count("stapler validate") == calls.count("--assess --type execute") == 2
         else:
             assert result.returncode != 0 and (not out.exists() or not list(out.iterdir())), case
+            if case == "missing-notices":
+                assert b"The distribution bundle is missing its native helper notices." in result.stderr, result.stderr
             if case in {"tampered", "altered-resource", "extra-resource"}:
                 assert b"The extracted application differs from the verified bundle." in result.stderr, result.stderr
         print(f"{case} passed")
