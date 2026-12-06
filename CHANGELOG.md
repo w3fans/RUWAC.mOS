@@ -6,6 +6,10 @@
 
 - Add optional native acceptance against an actual Fedora Secret Service through host-key-pinned OpenSSH.
 
+## 0.4.99m2
+
+- Open ordinary saved-machine SSH terminals directly. Saved SSH tabs reconnect on request.
+
 ## 0.4.99m1
 
 - Use the shared Fedora COPR and preserve the installed package set and running sessions when checking or applying remote updates.
