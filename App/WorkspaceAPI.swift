@@ -359,7 +359,7 @@ final class WorkspaceAPI {
         case .remoteDesktop: "rdp"
         case .machine: "workspace"
         case .files: "files"
-        case .terminal, .daemonTerminal: "terminal"
+        case .terminal, .daemonTerminal, .sshTerminal: "terminal"
         case .missing: "ended"
         }
     }

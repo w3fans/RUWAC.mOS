@@ -14,6 +14,7 @@ final class WorkspacePaneState {
     let recipe: TerminalRecipe?
     var daemonLaunch: TerminalLaunch?
     var daemonIssue: String?
+    private(set) var sshConnection: UUID?
     private(set) var terminalEnded = false
     var recoveringTerminal = false
     var recoveryIssue: String?
@@ -49,11 +50,21 @@ final class WorkspacePaneState {
 
     func terminal(for launch: TerminalLaunch) -> TerminalSurface {
         if let terminalSurface { return terminalSurface }
+        let connection = sshConnection
         let surface = TerminalSurface(launch: launch, onSessionEnded: { [weak self] in
             self?.terminalEnded = true
+        }, onProcessExit: { [weak self] in
+            if let connection, self?.sshConnection == connection { self?.terminalEnded = true }
         })
         terminalSurface = surface
         return surface
+    }
+
+    func connectSSH() {
+        terminalSurface?.close()
+        terminalSurface = nil
+        terminalEnded = false
+        sshConnection = UUID()
     }
 
     func useTerminal(_ created: LocalEngine.CreatedTerminal) {
@@ -106,9 +117,14 @@ final class WorkspaceTab: Identifiable {
         case machine(Machine, autoLoad: Bool)
         case terminal(TerminalLaunch)
         case daemonTerminal(TerminalLaunch, String)
+        case sshTerminal(TerminalLaunch, machine: UUID, autoConnect: Bool)
         case remoteDesktop(Machine, autoConnect: Bool)
         case files(Machine, autoConnect: Bool)
         case missing
+
+        static func ssh(to machine: Machine, autoConnect: Bool) throws -> Self {
+            .sshTerminal(try .ssh(to: machine), machine: machine.id, autoConnect: autoConnect)
+        }
     }
 
     let id: UUID
@@ -147,6 +163,7 @@ final class WorkspaceTab: Identifiable {
         state = WorkspacePaneState(session: session, sessionSocket: sessionSocket, hasRemoteDesktop: remote,
                                    savedEngine: savedEngine, recipe: terminalRecipe)
         state.fileDirectory = directory
+        if case .sshTerminal(_, _, true) = content { state.connectSSH() }
     }
 
     var saved: SavedWorkspace.Tab {
@@ -155,6 +172,7 @@ final class WorkspaceTab: Identifiable {
                          terminalRecipe: terminalRecipe, id: id)
         }
         switch content {
+        case .sshTerminal(_, let machine, _): return .init(kind: .sshTerminal, title: title, machine: machine, id: id)
         case .machine(let machine, _): return .init(kind: .machine, title: title, machine: machine.id, id: id)
         case .remoteDesktop(let machine, _): return .init(kind: .desktop, title: title, machine: machine.id, id: id)
         case .files(let machine, _):
@@ -198,6 +216,20 @@ struct WorkspacePaneContent: View {
                     ProgressView("Reopening terminal…")
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .onAppear { if state.daemonIssue == nil { state.reopenSavedTerminal(initial) } }
+                }
+            }
+        case .sshTerminal(let launch, _, _):
+            if let connection = state.sshConnection {
+                terminalPane {
+                    LiveTerminal(launch: launch, active: state.active, retained: { state.terminal(for: launch) },
+                                 allowsFileLinks: false)
+                        .id(connection)
+                }
+            } else {
+                ContentUnavailableView {
+                    Label("SSH Disconnected", systemImage: "terminal")
+                } actions: {
+                    Button("Connect", action: state.connectSSH)
                 }
             }
         case .daemonTerminal(let launch, let name):

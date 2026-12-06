@@ -542,9 +542,10 @@ final class TerminalSurface {
     private let coordinator = TerminalCoordinator()
 
     init(launch: TerminalLaunch, sizingControl: TerminalSizingControl? = nil,
-         onSessionEnded: (() -> Void)? = nil) {
+         onSessionEnded: (() -> Void)? = nil, onProcessExit: (() -> Void)? = nil) {
         coordinator.view = view
         view.terminalDelegate = coordinator
+        view.onProcessExit = onProcessExit
         sizingControl?.bind(view)
         let engineCopy = launch.arguments.contains("RUWAC_DESKTOP_COPY=1")
         if engineCopy || sizingControl != nil {
