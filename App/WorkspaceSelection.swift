@@ -207,10 +207,13 @@ final class WorkspaceTerminalView: LocalProcessTerminalView {
         }
     }
 
+    var onProcessExit: (() -> Void)?
+
     override func processTerminated(_ source: LocalProcess, exitCode: Int32?) {
         super.processTerminated(source, exitCode: exitCode)
         sizingControl?.detach(self)
         engineTextSelectionReady = false
+        onProcessExit?()
     }
     var draftDestination: DraftDestination? {
         didSet { if oldValue != draftDestination { cancelAttachment(); cancelLink() } }

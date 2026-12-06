@@ -30,6 +30,7 @@ extension WorkspaceInventory {
                       let machine = ([Machine.local, Machine.example] + machines).first(where: { $0.id == identifier }) {
                 switch record.kind {
                 case .desktop: content = .remoteDesktop(machine, autoConnect: false)
+                case .sshTerminal: content = (try? .ssh(to: machine, autoConnect: false)) ?? .missing
                 case .files: content = .files(machine, autoConnect: false)
                 default: content = .machine(machine, autoLoad: machine.isLocal || machine.isExample)
                 }

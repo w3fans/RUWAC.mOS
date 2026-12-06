@@ -47,16 +47,22 @@ enum EndedTerminalAction: Equatable {
 extension WorkspaceTab {
     var canRecreateTerminal: Bool {
         if case .daemonTerminal = content { return true }
+        if case .sshTerminal = content { return true }
         return restoredLaunch != nil || terminalRecipe == .local
     }
 
     var remoteTerminal: Bool {
         if case .daemonTerminal(let launch, _) = content { return launch.isSSH }
+        if case .sshTerminal = content { return true }
         return terminalRecipe?.isRemote == true
     }
 
     func recoverTerminal(_ action: EndedTerminalAction, openEngine: () throws -> LocalEngine = { try .open() }) async {
         guard inventory != nil, state.terminalEnded, !state.recoveringTerminal else { return }
+        if action == .recreate, case .sshTerminal = content {
+            state.connectSSH()
+            return
+        }
         state.recoveringTerminal = true
         state.recoveryIssue = nil
         defer { state.recoveringTerminal = false }

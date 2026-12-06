@@ -5,6 +5,45 @@ import Testing
 
 @MainActor
 struct EndedTerminalTests {
+    @Test func ordinarySSHUsesADirectTerminalAndRestoresDisconnected() async throws {
+        let machine = Machine(name: "Generated SSH", host: "ssh.fixture", user: "fixture")
+        let inventory = WorkspaceInventory()
+        defer { inventory.closeConnections() }
+        let tab = WorkspaceTab(title: machine.name, icon: "terminal", content: try .ssh(to: machine, autoConnect: true))
+        inventory.adopt(tab)
+        guard case .sshTerminal(let launch, let target, _) = tab.content else {
+            Issue.record("Expected a direct SSH terminal")
+            return
+        }
+        #expect(launch.executable == "/usr/bin/ssh" && launch.isSSH)
+        #expect(launch.arguments.last == machine.host && target == machine.id)
+        #expect(tab.state.session == nil && tab.state.sessionSocket == nil)
+
+        let recorded = tab.saved
+        #expect(recorded.kind == .sshTerminal && recorded.machine == machine.id && recorded.session == nil)
+        let saved = SavedWorkspace(name: "Generated", tabs: [recorded], selected: recorded.id)
+        let restored = WorkspaceInventory()
+        defer { restored.closeConnections() }
+        restored.apply(try JSONDecoder().decode(SavedWorkspace.self, from: JSONEncoder().encode(saved)),
+                       machines: [machine])
+        let reopened = try #require(restored.tabs.first)
+        #expect(reopened.state.sshConnection == nil && reopened.remoteTerminal)
+
+        let first = try #require(tab.state.sshConnection)
+        let fixture = TerminalLaunch(executable: "/bin/sh", arguments: ["-c", "exit 0"])
+        let surface = tab.state.terminal(for: fixture)
+        let (shown, mount) = window()
+        defer { shown.close() }
+        mount.attach(surface, owned: false)
+        try await waitUntil { tab.state.terminalEnded && !surface.view.process.running }
+        await tab.recoverTerminal(.recreate, openEngine: {
+            Issue.record("A direct SSH reconnect must not open the local engine")
+            throw DesktopError.invalidTarget
+        })
+        #expect(tab.state.sshConnection != first && !tab.state.terminalEnded)
+        #expect(tab.state.session == nil && tab.state.daemonLaunch == nil)
+    }
+
     @Test func hostedRecoveryActionReachesItsEndedTab() async throws {
         let (root, engine, daemon) = try startDaemon()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -167,6 +206,20 @@ struct EndedTerminalTests {
         mount.attach(fresh, owned: false)
         try await waitUntil { reopened.state.terminalEnded && !fresh.view.process.running }
         #expect(displayedText(fresh).contains(marker))
+
+        let direct = WorkspaceTab(title: machine.name, icon: "terminal",
+                                  content: try .ssh(to: machine, autoConnect: true))
+        inventory.adopt(direct)
+        guard case .sshTerminal(let directLaunch, _, _) = direct.content else {
+            Issue.record("Expected a direct SSH terminal")
+            return
+        }
+        let directSurface = direct.state.terminal(for: directLaunch)
+        mount.detach()
+        mount.attach(directSurface, owned: false)
+        try await waitUntil { direct.state.terminalEnded && !directSurface.view.process.running }
+        #expect(displayedText(directSurface).contains(marker))
+        #expect(direct.state.session == nil && direct.saved.kind == .sshTerminal)
     }
 
     @Test func selectsCanonicalScrollbackFromTheMacTerminalAction() async throws {

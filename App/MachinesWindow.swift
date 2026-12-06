@@ -620,10 +620,8 @@ struct MachinesWindow: View {
                     append(WorkspaceTab(title: machine.name, icon: "terminal", content: .machine(machine, autoLoad: true)))
                 }
             case .shell:
-                let launch = try TerminalLaunch.ssh(to: machine)
                 append(WorkspaceTab(title: machine.name, icon: "terminal",
-                                    content: .daemonTerminal(launch, "\(machine.name) SSH"),
-                                    terminalRecipe: .ssh(machine.id)))
+                                    content: try .ssh(to: machine, autoConnect: true)))
             case .files:
                 _ = try machine.sshArguments()
                 if let tab = tabs.first(where: {

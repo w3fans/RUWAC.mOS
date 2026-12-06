@@ -32,7 +32,7 @@ struct SavedWorkspace: Codable, Identifiable, Equatable {
     }
 
     struct Tab: Codable, Hashable, Identifiable {
-        enum Kind: String, Codable { case machine, desktop, files, localSession, missing }
+        enum Kind: String, Codable { case machine, desktop, files, localSession, sshTerminal, missing }
         let id: UUID
         let kind: Kind
         let title: String
