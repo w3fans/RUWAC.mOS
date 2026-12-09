@@ -1,0 +1,114 @@
+name: Rehearse a published signed Homebrew installation
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/published-install-verification.yml
+  workflow_dispatch:
+    inputs:
+      port_version:
+        description: Published Mac port version
+        type: string
+        required: true
+      source_commit:
+        description: Full commit for the published tag
+        type: string
+        required: true
+      candidate_sha256:
+        description: Approved release ZIP SHA-256
+        type: string
+        required: true
+      previous_release_build:
+        description: Previous Apple build from the approved release allocation
+        type: string
+        required: true
+      architecture:
+        description: Native architecture to rehearse
+        type: choice
+        default: both
+        options: [both, arm64, x86_64]
+
+permissions:
+  contents: read
+
+jobs:
+  signed-install:
+    name: Published signed install (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: ${{ fromJSON(github.event_name == 'pull_request' && '["arm64"]' ||
+          inputs.architecture == 'arm64' && '["arm64"]' ||
+          inputs.architecture == 'x86_64' && '["x86_64"]' || '["arm64","x86_64"]') }}
+    runs-on: ${{ matrix.arch == 'arm64' && 'macos-26' || 'macos-15-intel' }}
+    timeout-minutes: 30
+    env:
+      RELEASE_SOURCE: ${{ inputs.source_commit || '444f860813aef112c65c38ad3127361fa1d285be' }}
+      RELEASE_SHA256: ${{ inputs.candidate_sha256 || 'a2275e9bff3426593f84cc4395f6c99b1bebb1fcebd07cfd5c0696c180f871a6' }}
+      EXPECTED_ARCH: ${{ matrix.arch }}
+      PORT_VERSION: ${{ inputs.port_version || '0.4.99m1' }}
+      PREVIOUS_RELEASE_BUILD: ${{ inputs.previous_release_build || '36' }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - name: Validate published archives and rehearse install, upgrade and rollback
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = "$EXPECTED_ARCH"
+          work="$(mktemp -d "$RUNNER_TEMP/ruwac-signed.XXXXXXXX")"
+          public_repo=https://github.com/w3fans/RUWAC.mOS
+          [[ "$PORT_VERSION" =~ ^[0-9]+[.][0-9]+[.][0-9]+(m[1-9][0-9]*)?$ ]]
+          [[ "$RELEASE_SOURCE" =~ ^[0-9a-f]{40}$ && "$RELEASE_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$PREVIOUS_RELEASE_BUILD" =~ ^[1-9][0-9]*$ ]]
+          candidate="RUWAC-macOS-${PORT_VERSION%%m*}.zip"
+          tag="refs/tags/v$PORT_VERSION"
+          git fetch --no-tags "$public_repo.git" "$tag:$tag"
+          test "$(git rev-parse "$tag^{commit}")" = "$RELEASE_SOURCE"
+          for entry in v0.1.0/RUWAC-macOS-0.1.0.zip "v$PORT_VERSION/$candidate"; do
+            curl --fail --silent --show-error --location --retry 2 --max-time 120 \
+              "$public_repo/releases/download/$entry" -o "$work/${entry##*/}"
+          done
+          python3 -B Distribution/verify-install.py \
+            --candidate "$work/$candidate" --candidate-sha256 "$RELEASE_SHA256" \
+            --previous "$work/RUWAC-macOS-0.1.0.zip" --port-version "$PORT_VERSION" \
+            --source-commit "$RELEASE_SOURCE" --previous-release-build "$PREVIOUS_RELEASE_BUILD" \
+            --output "$work/receipt" --brew "$(command -v brew)"
+          python3 -B - "$work/receipt" <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import runpy
+          import sys
+
+          folder = Path(sys.argv[1])
+          data = (folder / "receipt.json").read_bytes()
+          receipt = json.loads(data)
+          assert receipt["result"] == "passed" and receipt["mode"] == "homebrew"
+          assert receipt["architecture"] == os.environ["EXPECTED_ARCH"]
+          log = (folder / "install.log").read_bytes()
+          verifier = runpy.run_path("Distribution/verify-install.py")
+          assert hashlib.sha256(log).hexdigest() == receipt["install_log_sha256"]
+          marker = (verifier["rehearsal_result_line"](receipt) + "\n").encode()
+          assert log.endswith(marker)
+          assert hashlib.sha256(log[:-len(marker)]).hexdigest() == receipt["install_transcript_sha256"]
+          assert receipt["release_ref"]["commit"] == os.environ["RELEASE_SOURCE"]
+          assert receipt["release_ref"]["public"] is True
+          assert receipt["candidate_archive"]["archive_sha256"] == os.environ["RELEASE_SHA256"]
+          summary = {k: receipt[k] for k in ("architecture", "macos", "macos_build", "homebrew",
+                     "release_ref", "candidate_archive", "previous_archive", "port_version",
+                     "verifier_sha256", "previous_release_build", "install_transcript_sha256", "install_log_sha256")}
+          summary["receipt_sha256"] = hashlib.sha256(data).hexdigest()
+          summary["rehearsal_stages"] = {stage: receipt[stage] for stage in (
+              "fresh_install", "previous_install", "upgrade", "rollback"
+          )}
+          output = Path(os.environ["RUNNER_TEMP"]) / "qualification-summary.json"
+          output.write_text(json.dumps(summary, indent=2) + "\n")
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: signed-install-${{ matrix.arch }}
+          path: ${{ runner.temp }}/qualification-summary.json
+          if-no-files-found: error

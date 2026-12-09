@@ -168,8 +168,30 @@ def check_installed_cli(app, expected_sha, port, architecture, run):
     observed_version = run("/usr/bin/arch", f"-{architecture}", helper, "--version")
     require(observed_version == f"RUWAC {port.split('m')[0]}",
             "The installed CLI reports a different Fedora product version.")
+    observed_port = run("/usr/bin/arch", f"-{architecture}", helper, "--port-version")
+    require(observed_port == port, "The installed CLI reports a different Mac port version.")
     require(file_digest(helper) == expected_sha, "Installed CLI bytes differ from the qualified archive.")
-    return {"architecture": architecture, "version": observed_version, "sha256": expected_sha}
+    return {"architecture": architecture, "version": observed_version,
+            "port_version": observed_port, "sha256": expected_sha}
+
+
+def check_signature_team(app, production, run):
+    teams = set()
+    for path in (app, *(app / name for name in HELPERS if production)):
+        for arch in ("arm64", "x86_64"):
+            run("/usr/bin/codesign", "--verify", "--strict", "--arch", arch, path)
+            signature = run("/usr/bin/codesign", "-dv", "--verbose=4", "--arch", arch, path)
+            require(re.search(r"^Authority=Developer ID Application:", signature, re.MULTILINE),
+                    f"Expected Developer ID signing for {path.name} ({arch}).")
+            team = re.search(r"^TeamIdentifier=([A-Z0-9]{10})$", signature, re.MULTILINE)
+            require(team, f"Missing Developer ID team for {path.name} ({arch}).")
+            if production:
+                flags = re.search(r"^CodeDirectory .*flags=0x[0-9a-fA-F]+\(([^()\n]*)\)", signature, re.MULTILINE)
+                require(flags and "runtime" in flags.group(1).split(","),
+                        f"Expected hardened runtime for {path.name} ({arch}).")
+            teams.add(team.group(1))
+    require(len(teams) == 1, "Installed app and helpers use different Developer ID teams.")
+    return teams.pop()
 
 
 def qualify(brew, output, previous_zip, candidate_zip, version, previous, candidate, receipt, log):
@@ -208,28 +230,19 @@ def qualify(brew, output, previous_zip, candidate_zip, version, previous, candid
         executables = [MAIN, *HELPERS] if production else [MAIN]
         check_installed_files(app, expected["bundle_files"])
         run("/usr/bin/codesign", "--verify", "--deep", "--strict", app)
-        teams = set()
         for name in executables:
             path = app / name
             require(os.access(path, os.X_OK), f"Missing executable permissions: {name}.")
             slices = run("/usr/bin/lipo", "-archs", path).split()
             require(sorted(slices) == ["arm64", "x86_64"], f"Expected a universal binary: {name}.")
-        for path in (app, *(app / name for name in HELPERS if production)):
-            for arch in ("arm64", "x86_64"):
-                run("/usr/bin/codesign", "--verify", "--strict", "--arch", arch, path)
-                signature = run("/usr/bin/codesign", "-dv", "--verbose=4", "--arch", arch, path)
-                require(re.search(r"^Authority=Developer ID Application:", signature, re.MULTILINE),
-                        f"Expected Developer ID signing for {path.name} ({arch}).")
-                team = re.search(r"^TeamIdentifier=([A-Z0-9]{10})$", signature, re.MULTILINE)
-                require(team, f"Missing Developer ID team for {path.name} ({arch}).")
-                teams.add(team.group(1))
-        require(len(teams) == 1, "Installed app and helpers use different Developer ID teams.")
+        team = check_signature_team(app, production, run)
         run("/usr/bin/xattr", "-p", "com.apple.quarantine", app)
         if production:
             run("/usr/bin/xcrun", "stapler", "validate", app)
         run("/usr/sbin/spctl", "--assess", "--type", "execute", app)
-        status = {"result": "passed", "team": teams.pop(), "build": expected["build"]}
+        status = {"result": "passed", "team": team, "build": expected["build"]}
         if production:
+            status["hardened_runtime"] = True
             status["native_cli"] = check_installed_cli(app, expected["bundle_files"][ENGINE],
                                                        version, architecture, run)
         return status
@@ -289,6 +302,24 @@ def rehearsal_result_line(receipt):
     return "RUWAC_INSTALL_RESULT_SHA256 " + hashlib.sha256(payload).hexdigest()
 
 
+def digest_install_transcript(stream, marker_offset):
+    checksum = hashlib.sha256()
+    stream.seek(0)
+    remaining = marker_offset
+    while remaining:
+        chunk = stream.read(min(remaining, 1024 * 1024))
+        require(chunk, "Install transcript ended before the final rehearsal result.")
+        checksum.update(chunk)
+        remaining -= len(chunk)
+    return checksum.hexdigest()
+
+
+def unique_receipt_fields(pairs):
+    record = dict(pairs)
+    require(len(record) == len(pairs), "Install receipt contains a duplicate JSON key.")
+    return record
+
+
 def compare_install_receipts(arm64, intel, commit, archive_sha):
     require(re.fullmatch(r"[a-f0-9]{40}", commit) and re.fullmatch(r"[a-f0-9]{64}", archive_sha),
             "Supply the approved commit and ZIP SHA-256.")
@@ -298,7 +329,7 @@ def compare_install_receipts(arm64, intel, commit, archive_sha):
     teams = set()
     for path, architecture in ((arm64, "arm64"), (intel, "x86_64")):
         data = path.read_bytes()
-        record = json.loads(data)
+        record = json.loads(data, object_pairs_hook=unique_receipt_fields)
         require(record["architecture"] == architecture and record["result"] == "passed" and
                 record["mode"] == "homebrew", f"Expected a passing native {architecture} Homebrew rehearsal.")
         require(record["source_commit_from_signing_record"] == commit and record["release_ref"]["commit"] == commit,
@@ -311,7 +342,11 @@ def compare_install_receipts(arm64, intel, commit, archive_sha):
             require(record["install_log_sha256"] == log_sha, f"{architecture} install log digest differs.")
             require(log.tell() >= len(result_line), f"{architecture} final rehearsal result differs from the log.")
             log.seek(-len(result_line), os.SEEK_END)
+            # The leading newline anchors the marker to its own line. It belongs to the transcript.
+            transcript_end = log.tell() + 1
             require(log.read() == result_line, f"{architecture} final rehearsal result differs from the log.")
+            require(record.get("install_transcript_sha256") == digest_install_transcript(log, transcript_end),
+                    f"{architecture} install transcript digest differs from the final rehearsal result.")
         candidate, previous = record["candidate_archive"], record["previous_archive"]
         port = record["port_version"]
         require(candidate["archive_sha256"] == archive_sha and previous["archive_sha256"] == PUBLISHED_SHA,
@@ -328,8 +363,10 @@ def compare_install_receipts(arm64, intel, commit, archive_sha):
             teams.add(outcome["team"])
         require({PLIST, MAIN, *HELPERS} <= candidate["bundle_files"].keys() and
                 {PLIST, MAIN} <= previous["bundle_files"].keys(), f"{architecture} bundle manifests are incomplete.")
+        require(all(record[stage].get("hardened_runtime") is True for stage in ("fresh_install", "upgrade")),
+                f"{architecture} installed hardened runtime evidence is missing.")
         expected_cli = {"architecture": architecture, "version": f"RUWAC {port.split('m')[0]}",
-                        "sha256": candidate["bundle_files"][ENGINE]}
+                        "port_version": port, "sha256": candidate["bundle_files"][ENGINE]}
         require(all(record[stage]["native_cli"] == expected_cli for stage in ("fresh_install", "upgrade")),
                 f"{architecture} installed CLI evidence differs from the approved ZIP.")
         require(record["macos"] and record["macos_build"], f"{architecture} macOS identity is missing.")
@@ -414,6 +451,8 @@ def main():
             with install_log.open("w", encoding="utf-8") as log:
                 qualify(args.brew.absolute(), output, previous_zip, candidate_zip, args.port_version,
                         previous, candidate, receipt, log)
+                log.flush()
+                receipt["install_transcript_sha256"] = file_digest(install_log)
                 receipt["result"] = "passed"
                 print(rehearsal_result_line(receipt), file=log)
             receipt["install_log_sha256"] = file_digest(install_log)
