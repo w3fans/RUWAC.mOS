@@ -22,6 +22,7 @@ class Forwarder:
     def __init__(self, destination):
         self.destination = destination
         self.delay = 0.015
+        self.connection = None
         self.socket = socket.socket()
         self.socket.bind(("127.0.0.1", 0))
         self.port = self.socket.getsockname()[1]
@@ -35,8 +36,15 @@ class Forwarder:
                 upstream = socket.create_connection(("127.0.0.1", self.destination))
             except OSError:
                 return
+            self.connection = (client, upstream)
             for a, b in ((client, upstream), (upstream, client)):
                 threading.Thread(target=self.pipe, args=(a, b), daemon=True).start()
+
+    def disconnect(self):
+        connection, self.connection = self.connection, None
+        assert connection is not None, "There is no active SSH transport to disconnect"
+        for endpoint in connection:
+            endpoint.shutdown(socket.SHUT_RDWR)
 
     def pipe(self, source, destination):
         try:
@@ -53,7 +61,7 @@ class Forwarder:
                 pass
 
 
-def run(binary, profile, state, action, pause=False, **fields):
+def run(binary, profile, state, action, pause=False, on_progress=None, **fields):
     env = dict(os.environ, XDG_STATE_HOME=str(state))
     with subprocess.Popen([binary], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=subprocess.DEVNULL, env=env) as worker:
@@ -74,9 +82,13 @@ def run(binary, profile, state, action, pause=False, **fields):
                     line, _, pending = lines.partition(b"\n")
                     lines = bytearray(pending)
                     event = json.loads(line)
-                    if event["kind"] == "progress" and pause and event["bytes"] > 0:
-                        worker.stdin.close()
-                        pause = False
+                    if event["kind"] == "progress" and event["bytes"] > 0:
+                        if pause:
+                            worker.stdin.close()
+                            pause = False
+                        if on_progress is not None:
+                            on_progress(event["bytes"])
+                            on_progress = None
                     if event["kind"] in ("complete", "error"):
                         worker.wait(timeout=10)
                         return event
@@ -87,6 +99,34 @@ def run(binary, profile, state, action, pause=False, **fields):
 def must_complete(event):
     assert event["kind"] == "complete", event
     return event["result"]
+
+
+def verify_disconnected_upload(binary, profile, state, relay, source, destination):
+    original = b"original destination"
+    destination.write_bytes(original)
+    dropped = False
+
+    def disconnect(bytes_sent):
+        nonlocal dropped
+        assert 0 < bytes_sent < source.stat().st_size, "Transfer was not interrupted mid-upload"
+        relay.disconnect()
+        dropped = True
+
+    relay.delay = 0.015
+    event = run(binary, profile, state, "start", on_progress=disconnect,
+                local=str(source), remote=str(destination), upload=True, overwrite=True)
+    assert dropped and event["kind"] == "error", event
+    assert destination.read_bytes() == original, "Disconnect replaced the original destination"
+
+    relay.delay = 0
+    jobs = must_complete(run(binary, profile, state, "list"))["jobs"]
+    job, = jobs
+    assert job["eligible"] and job["kind"] == "sftp", job
+    receipt = must_complete(run(binary, profile, state, "resume", id=job["id"]))["receipt"]
+    assert 0 < receipt["resumed_from"] < source.stat().st_size, receipt
+    assert destination.read_bytes() == source.read_bytes()
+    assert must_complete(run(binary, profile, state, "list"))["jobs"] == []
+    print("SFTP overwrite resumed after a TCP disconnect and preserved the original until commit.")
 
 
 def verify(binary, recovery_test=None):
@@ -171,6 +211,9 @@ SetEnv PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin
                     assert resumed["receipt"]["local_destination"] == str(restored.resolve())
                     assert restored.read_bytes() == source.read_bytes()
                     print("SFTP upload and download resumed from verified nonzero offsets; destination protection passed.")
+
+                    verify_disconnected_upload(binary, profile, state, relay, source,
+                                               root / "transport-disconnect destination")
 
                     local_tree = root / "tree from Mac"
                     local_tree.mkdir()
