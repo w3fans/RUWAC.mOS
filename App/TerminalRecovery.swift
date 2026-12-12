@@ -58,11 +58,19 @@ extension WorkspaceTab {
     }
 
     func recoverTerminal(_ action: EndedTerminalAction, openEngine: () throws -> LocalEngine = { try .open() }) async {
-        guard inventory != nil, state.terminalEnded, !state.recoveringTerminal else { return }
-        if action == .recreate, case .sshTerminal = content {
+        guard !state.recoveringTerminal else { return }
+        if action == .recreate, case .sshTerminal(let launch, let machine, _) = content {
+            guard let inventory, state.sshConnection == nil || state.terminalEnded else { return }
+            // A disconnected tab can outlive an edit to the machine or its group.
+            let machines = inventory.machineStore.effectiveMachines()
+            guard (try? TerminalRecipe.ssh(machine).launch(using: machines)) == launch else {
+                state.recoveryIssue = "The saved SSH connection changed or is unavailable. Open it again from Machines."
+                return
+            }
             state.connectSSH()
             return
         }
+        guard inventory != nil, state.terminalEnded else { return }
         state.recoveringTerminal = true
         state.recoveryIssue = nil
         defer { state.recoveringTerminal = false }

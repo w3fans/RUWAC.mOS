@@ -194,7 +194,8 @@
       "tests": [
         "Tests/SSHKeyAccessTests.swift",
         "Tests/SSHKeyAuthorizationTests.swift",
-        "Tests/SSHHostShortcutsTests.swift"
+        "Tests/SSHHostShortcutsTests.swift",
+        "Tests/EndedTerminalTests.swift"
       ]
     },
     {

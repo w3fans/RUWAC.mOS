@@ -64,6 +64,7 @@ final class WorkspacePaneState {
         terminalSurface?.close()
         terminalSurface = nil
         terminalEnded = false
+        recoveryIssue = nil
         sshConnection = UUID()
     }
 
@@ -228,8 +229,10 @@ struct WorkspacePaneContent: View {
             } else {
                 ContentUnavailableView {
                     Label("SSH Disconnected", systemImage: "terminal")
+                } description: {
+                    if let issue = state.recoveryIssue { Text(issue) }
                 } actions: {
-                    Button("Connect", action: state.connectSSH)
+                    Button("Connect") { recovery(.recreate) }
                 }
             }
         case .daemonTerminal(let launch, let name):
@@ -337,6 +340,7 @@ final class WorkspaceInventory: Identifiable {
     var focusByTab: [UUID: UUID] = [:]
     @ObservationIgnored weak var window: NSWindow?
     @ObservationIgnored weak var selection: WorkspaceSelection?
+    @ObservationIgnored var machineStore = MachineLibraryStore()
 
     init(detached: Bool = false, selection: WorkspaceSelection? = nil) {
         self.detached = detached
@@ -463,6 +467,7 @@ final class WorkspaceWindows {
     func attach(_ inventory: WorkspaceInventory, to window: NSWindow) {
         inventory.window = window
         inventory.selection = selection
+        inventory.machineStore = MachineLibraryStore(preferences: preferences)
         for tab in inventory.tabs { tab.state.selection = selection }
         if !inventories.contains(where: { $0 === inventory }) { inventories.append(inventory) }
     }

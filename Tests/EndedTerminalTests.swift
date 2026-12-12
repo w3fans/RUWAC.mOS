@@ -7,8 +7,13 @@ import Testing
 struct EndedTerminalTests {
     @Test func ordinarySSHUsesADirectTerminalAndRestoresDisconnected() async throws {
         let machine = Machine(name: "Generated SSH", host: "ssh.fixture", user: "fixture")
+        let suite = "RUWACDirectSSH.\(UUID())"
+        let preferences = try #require(UserDefaults(suiteName: suite))
+        defer { preferences.removePersistentDomain(forName: suite) }
         let inventory = WorkspaceInventory()
         defer { inventory.closeConnections() }
+        inventory.machineStore = MachineLibraryStore(preferences: preferences)
+        try inventory.machineStore.addQuickMachine(machine)
         let tab = WorkspaceTab(title: machine.name, icon: "terminal", content: try .ssh(to: machine, autoConnect: true))
         inventory.adopt(tab)
         guard case .sshTerminal(let launch, let target, _) = tab.content else {
@@ -36,12 +41,51 @@ struct EndedTerminalTests {
         defer { shown.close() }
         mount.attach(surface, owned: false)
         try await waitUntil { tab.state.terminalEnded && !surface.view.process.running }
+        inventory.machineStore.edit { $0[0].port = 2222 }
+        await tab.recoverTerminal(.recreate)
+        #expect(tab.state.sshConnection == first && tab.state.terminalEnded)
+        #expect(tab.state.recoveryIssue != nil && tab.state.terminal(for: fixture) === surface)
+        inventory.machineStore.edit { $0[0] = machine }
         await tab.recoverTerminal(.recreate, openEngine: {
             Issue.record("A direct SSH reconnect must not open the local engine")
             throw DesktopError.invalidTarget
         })
         #expect(tab.state.sshConnection != first && !tab.state.terminalEnded)
+        #expect(tab.state.recoveryIssue == nil)
         #expect(tab.state.session == nil && tab.state.daemonLaunch == nil)
+    }
+
+    @Test func restoredSSHRechecksTheSavedMachineWhenConnectIsPressed() async throws {
+        let suite = "RUWACRestoredSSH.\(UUID())"
+        let preferences = try #require(UserDefaults(suiteName: suite))
+        defer { preferences.removePersistentDomain(forName: suite) }
+        let machine = Machine(name: "Generated SSH", host: "ssh.fixture", user: "fixture")
+        let record = SavedWorkspace.Tab(kind: .sshTerminal, title: machine.name, machine: machine.id)
+        let inventory = WorkspaceInventory()
+        defer { inventory.closeConnections() }
+        inventory.machineStore = MachineLibraryStore(preferences: preferences)
+        inventory.apply(SavedWorkspace(name: "Fixture", tabs: [record], selected: record.id), machines: [machine])
+        let tab = try #require(inventory.tabs.first)
+
+        var changed = machine
+        var profile = changed.profile
+        profile.ssh.startupCommand = "printf changed"
+        changed.details = profile
+        let replacement = Machine(name: machine.name, host: machine.host, user: machine.user)
+        for rows: [Machine] in [[], [replacement], [changed]] {
+            inventory.machineStore.edit { $0 = rows }
+            await tab.recoverTerminal(.recreate)
+            #expect(tab.state.sshConnection == nil && tab.state.recoveryIssue != nil)
+            #expect(tab.saved == record)
+        }
+
+        inventory.machineStore.edit { $0 = [machine] }
+        inventory.machineStore.toggleFavorite(machine.id)
+        await tab.recoverTerminal(.recreate)
+        let connection = try #require(tab.state.sshConnection)
+        #expect(tab.state.recoveryIssue == nil && tab.state.session == nil)
+        await tab.recoverTerminal(.recreate)
+        #expect(tab.state.sshConnection == connection)
     }
 
     @Test func hostedRecoveryActionReachesItsEndedTab() async throws {
