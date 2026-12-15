@@ -179,6 +179,22 @@ impl Remote {
         }
         Ok(v)
     }
+    pub fn engine_activate(&self) -> io::Result<Value> {
+        let v = self.exchange(&["engine", "activate", "--json"], Vec::new())?;
+        let result = &v["result"];
+        let socket = &result["socket"];
+        if v["version"] != 0
+            || result["running"] != true
+            || !result["running_engine"].is_string()
+            || !socket.is_string()
+            || &result["machine"]["route_for_new_sessions"] != socket
+        {
+            return Err(io::Error::other(
+                "remote updated engine activation was not confirmed",
+            ));
+        }
+        Ok(v)
+    }
     pub fn engine_status(&self) -> io::Result<Value> {
         let v = self.exchange(&["engine", "status", "--json"], Vec::new())?;
         if v["version"] != 0
@@ -187,6 +203,61 @@ impl Remote {
         {
             return Err(io::Error::other(
                 "remote engine discovery rejected; update the remote CLI for installed/running version reporting",
+            ));
+        }
+        Ok(v)
+    }
+    pub fn engine_restart(&self) -> io::Result<()> {
+        crate::restart::require_terminal()?;
+        if self.socket.as_ref().is_none_or(|path| !path.is_absolute()) {
+            return Err(io::Error::other(
+                "Select an absolute remote socket from engine show using --socket",
+            ));
+        }
+        println!("SSH endpoint {} (verified host key required)", self.host);
+        if self
+            .command(true, &["engine", "restart"])
+            .status()?
+            .success()
+        {
+            Ok(())
+        } else {
+            Err(io::Error::other("Remote engine restart did not complete"))
+        }
+    }
+    pub fn update_apply(&self) -> io::Result<()> {
+        if self.update_status()?["result"]["manual_apply"] != true {
+            return Err(io::Error::other(
+                "the SSH endpoint does not support manual Fedora package updates",
+            ));
+        }
+        // Preserve the SSH terminal for the remote administrator prompt and DNF.
+        let status = self.command(true, &["update", "apply"]).status()?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(io::Error::other("remote package update did not complete"))
+        }
+    }
+
+    pub fn update_check(&self) -> io::Result<Value> {
+        if self.update_status()?["result"]["manual_check"] != true {
+            return Err(io::Error::other(
+                "the SSH endpoint does not support a read-only Fedora package check",
+            ));
+        }
+        let v = self.exchange(&["update", "check", "--json"], Vec::new())?;
+        if v["version"] != 0 || !v["result"]["packages"].is_object() {
+            return Err(io::Error::other("remote Fedora package check rejected"));
+        }
+        Ok(v)
+    }
+
+    pub fn update_status(&self) -> io::Result<Value> {
+        let v = self.exchange(&["update", "status", "--json"], Vec::new())?;
+        if v["version"] != 0 || !v["result"]["automatic"].is_boolean() {
+            return Err(io::Error::other(
+                "remote update status rejected; update the CLI on the SSH endpoint",
             ));
         }
         Ok(v)
@@ -266,7 +337,35 @@ impl Remote {
         if viewer {
             args.push("--viewer");
         }
-        let status = self.command(true, &args).status()?;
+        let mut ssh = self.command(true, &args);
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::unix::process::CommandExt;
+
+            let parent = std::process::id() as libc::pid_t;
+            let unused: libc::c_ulong = 0;
+            // Let OpenSSH close its channel and restore the local tty if the CLI dies.
+            unsafe {
+                ssh.pre_exec(move || {
+                    if libc::prctl(
+                        libc::PR_SET_PDEATHSIG,
+                        libc::SIGTERM as libc::c_ulong,
+                        unused,
+                        unused,
+                        unused,
+                    ) == -1
+                    {
+                        return Err(io::Error::last_os_error());
+                    }
+                    // The parent could have exited before the death signal was registered.
+                    if libc::getppid() != parent {
+                        return Err(io::Error::from_raw_os_error(libc::ESRCH));
+                    }
+                    Ok(())
+                });
+            }
+        }
+        let status = ssh.status()?;
         if status.success() {
             Ok(())
         } else {

@@ -1741,7 +1741,8 @@ impl<T: EventListener> Handler for Term<T> {
 
         let clipboard_type = match clipboard {
             b'c' => ClipboardType::Clipboard,
-            b'p' | b's' => ClipboardType::Selection,
+            // RUWAC's read-only selector allows a pending reply for a slow PRIMARY owner.
+            b'p' | b's' | b'r' => ClipboardType::Selection,
             _ => return,
         };
 

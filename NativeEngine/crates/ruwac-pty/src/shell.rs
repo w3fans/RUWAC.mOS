@@ -21,6 +21,13 @@ pub fn default_terminal_argv() -> Result<Vec<String>, String> {
 pub fn local_terminal_argv(argv: Vec<String>) -> Result<Vec<String>, String> {
     desktop_argv(argv, |key| match std::env::var(key) {
         Ok(value) => Ok(Some(value)),
+        // Some bundled voice clients look in /usr/lib even on lib64 systems.
+        Err(std::env::VarError::NotPresent)
+            if key == "ALSA_PLUGIN_DIR"
+                && Path::new("/usr/lib64/alsa-lib/libasound_module_pcm_pipewire.so").is_file() =>
+        {
+            Ok(Some("/usr/lib64/alsa-lib".into()))
+        }
         Err(std::env::VarError::NotPresent) => Ok(None),
         Err(_) => Err(format!("Desktop environment variable {key} is not UTF-8")),
     })
@@ -32,6 +39,7 @@ const DESKTOP_ENV: &[&str] = &[
     "XDG_RUNTIME_DIR",
     "DBUS_SESSION_BUS_ADDRESS",
     "XDG_SESSION_TYPE",
+    "ALSA_PLUGIN_DIR",
 ];
 fn desktop_argv(
     argv: Vec<String>,
@@ -136,6 +144,20 @@ mod tests {
                     || line.starts_with("DBUS_SESSION_BUS_ADDRESS=")
                     || line.starts_with("NO_COLOR="))
         );
+    }
+    #[test]
+    fn audio_plugin_override_is_local_and_literal() {
+        let local = desktop_argv(vec!["/bin/bash".into()], |key| {
+            Ok((key == "ALSA_PLUGIN_DIR").then(|| "/generated/plugins with spaces".into()))
+        })
+        .unwrap();
+        assert!(
+            local
+                .iter()
+                .any(|arg| arg == "ALSA_PLUGIN_DIR=/generated/plugins with spaces")
+        );
+        let remote = terminal_argv(vec!["ssh".into()]);
+        assert!(!remote.iter().any(|arg| arg.contains("ALSA_PLUGIN_DIR")));
     }
     #[test]
     fn invalid_desktop_values_fail_before_a_command_is_created() {

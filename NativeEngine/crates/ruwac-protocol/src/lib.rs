@@ -34,6 +34,9 @@ use serde_json::{Value, json};
 use std::io::{self, Read, Write};
 use uuid::Uuid;
 pub const MAX_FRAME: usize = 1024 * 1024;
+pub const RESTART_PREVIEW: &str = "daemon.restartPreview";
+pub const STOP_CONFIRMED: &str = "daemon.stopConfirmed";
+pub const TERMINAL_CHECKPOINT_SCHEMA_MAX: u8 = 7;
 pub const MAX_TEXT: usize = 256 * 1024;
 /// Requests and ordinary replies keep their original 1 MiB bound. Only an
 /// explicitly opted-in terminal render response may use this larger ceiling.

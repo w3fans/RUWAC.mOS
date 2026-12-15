@@ -1,5 +1,4 @@
-//! Shared local agent (Codex, Claude Code) file/process guards; no graphical or
-//! credential dependencies.
+//! Shared local coding-agent process and attachment guards.
 use std::{
     fs,
     io::{self, Read},
@@ -9,18 +8,19 @@ use std::{
 fn invalid(message: &str) -> io::Error {
     io::Error::other(message)
 }
-/// A coding agent whose composer accepts a bracketed-pasted PNG path as an
-/// image attachment.
+/// A coding agent recognized in the terminal foreground.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Agent {
     Codex,
     Claude,
+    Kimi,
 }
 impl Agent {
     pub fn name(self) -> &'static str {
         match self {
             Agent::Codex => "codex",
             Agent::Claude => "claude",
+            Agent::Kimi => "kimi",
         }
     }
 }
@@ -32,6 +32,9 @@ fn native_agent(executable: &Path) -> Option<Agent> {
     let name = executable.file_name()?.to_str()?;
     if matches!(name, "codex" | "codex-aarch64-apple-darwin" | "codex-x86_64-apple-darwin") {
         return Some(Agent::Codex);
+    }
+    if matches!(name, "kimi" | "kimi-code") {
+        return Some(Agent::Kimi);
     }
     let parent = executable.parent();
     let npm_native = name == "claude.exe"
@@ -66,24 +69,62 @@ fn agent_of(root: &str) -> Option<Agent> {
         return Some(agent);
     }
     let name = exe.file_name()?.to_str()?;
-    if matches!(name, "node" | "bun") {
+    if matches!(name, "node" | "bun") || name.starts_with("python") {
         let mut cmdline = Vec::new();
         fs::File::open(format!("{root}/cmdline"))
             .ok()?
             .take(4096)
             .read_to_end(&mut cmdline)
             .ok()?;
-        if cmdline
-            .split(|b| *b == 0)
-            .any(|arg| arg.windows(26).any(|w| w == b"@anthropic-ai/claude-code/"))
-        {
-            return Some(Agent::Claude);
+        let mut args = cmdline.split(|b| *b == 0);
+        if name.starts_with("python") {
+            if args
+                .nth(1)
+                .and_then(|arg| std::str::from_utf8(arg).ok())
+                .is_some_and(|script| Path::new(script).file_name().is_some_and(|n| n == "kimi"))
+            {
+                return Some(Agent::Kimi);
+            }
+        } else {
+            if kimi_node_title(&cmdline, || fs::read_to_string(format!("{root}/comm")))
+                || args
+                    .clone()
+                    .nth(1)
+                    .and_then(|arg| std::str::from_utf8(arg).ok())
+                    .is_some_and(|script| kimi_node_entry(root, Path::new(script)))
+            {
+                return Some(Agent::Kimi);
+            }
+            if args.any(|arg| arg.windows(26).any(|w| w == b"@anthropic-ai/claude-code/")) {
+                return Some(Agent::Claude);
+            }
         }
     }
     None
 }
+
+#[cfg(any(target_os = "linux", test))]
+fn kimi_node_title(cmdline: &[u8], task_name: impl FnOnce() -> io::Result<String>) -> bool {
+    // Kimi Code's Node entry point rewrites argv and the task name at startup.
+    cmdline.starts_with(b"kimi-code\0\0")
+        && task_name().is_ok_and(|comm| comm.trim_end() == "kimi-code")
+}
+
 #[cfg(target_os = "linux")]
-fn agent_in_group(pid: u32, group: i32, depth: usize, budget: &mut usize) -> Option<Agent> {
+fn kimi_node_entry(proc_dir: &str, script: &Path) -> bool {
+    let entry = Path::new("@moonshot-ai/kimi-code/dist/main.mjs");
+    if script.ends_with(entry) {
+        return true;
+    }
+    let script_path = match script.strip_prefix("/") {
+        Ok(relative) => Path::new(proc_dir).join("root").join(relative),
+        Err(_) => Path::new(proc_dir).join("cwd").join(script),
+    };
+    fs::canonicalize(script_path).is_ok_and(|path| path.ends_with(entry))
+}
+
+#[cfg(target_os = "linux")]
+fn agent_in_group(pid: u32, group: i32, depth: usize, budget: &mut usize) -> Option<(Agent, u32)> {
     if depth > 4 || *budget == 0 {
         return None;
     }
@@ -99,7 +140,7 @@ fn agent_in_group(pid: u32, group: i32, depth: usize, budget: &mut usize) -> Opt
         return None;
     }
     if let Some(agent) = agent_of(&root) {
-        return Some(agent);
+        return Some((agent, pid));
     }
     fs::read_to_string(format!("{root}/task/{pid}/children"))
         .unwrap_or_default()
@@ -109,27 +150,45 @@ fn agent_in_group(pid: u32, group: i32, depth: usize, budget: &mut usize) -> Opt
         .find_map(|child| agent_in_group(child, group, depth + 1, budget))
 }
 #[cfg(target_os = "macos")]
-fn agent_in_group(pid: u32, group: i32, depth: usize, budget: &mut usize) -> Option<Agent> {
+fn agent_in_group(pid: u32, group: i32, depth: usize, budget: &mut usize) -> Option<(Agent, u32)> {
     use crate::platform::mac;
     if depth > 4 || *budget == 0 { return None; }
     *budget -= 1;
     let process = mac::process(pid)?;
     if process.group != group as u32 { return None; }
     let executable = mac::executable(pid);
-    native_agent(executable.as_deref().unwrap_or_else(|| Path::new(&process.command))).or_else(|| {
+    native_agent(executable.as_deref().unwrap_or_else(|| Path::new(&process.command)))
+        .map(|agent| (agent, pid))
+        .or_else(|| {
         mac::children(pid)
             .into_iter()
             .find_map(|child| agent_in_group(child, group, depth + 1, budget))
     })
 }
-/// The coding agent in this foreground process group, if any.
-pub fn foreground_agent(foreground: u32) -> Option<Agent> {
+/// The coding agent and its process ID within this foreground group.
+pub fn foreground_provider_process(foreground: u32) -> Option<(Agent, u32)> {
     (foreground != 0)
         .then(|| agent_in_group(foreground, foreground as i32, 0, &mut 64))
         .flatten()
 }
 
+/// The coding agent in this foreground process group, if any.
+pub fn foreground_provider(foreground: u32) -> Option<Agent> {
+    foreground_provider_process(foreground).map(|(agent, _)| agent)
+}
+
+/// The foreground agent that supports the existing literal PNG-path adapter.
+pub fn foreground_agent(foreground: u32) -> Option<Agent> {
+    foreground_provider(foreground).filter(|agent| *agent != Agent::Kimi)
+}
+
 pub fn validate_file(path: &str) -> io::Result<()> {
+    open_image(path).map(|_| ())
+}
+
+/// Pin the validated inode so a clipboard worker does not reopen a path.
+pub fn open_image(path: &str) -> io::Result<fs::File> {
+    use std::io::Seek;
     // A short literal path is essential: never send shell syntax, newlines or large-paste text.
     if !Path::new(&path).is_absolute()
         || path.len() > 512
@@ -153,10 +212,10 @@ pub fn validate_file(path: &str) -> io::Result<()> {
     {
         return Err(invalid("staging parent must be owned and 0700"));
     }
-    let file = fs::OpenOptions::new()
+    let mut file = fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK)
-        .open(&path)
+        .open(path)
         .map_err(|_| invalid("staged PNG unavailable"))?;
     let m = file
         .metadata()
@@ -179,7 +238,8 @@ pub fn validate_file(path: &str) -> io::Result<()> {
         return Err(invalid("PNG signature rejected"));
     }
 
-    Ok(())
+    file.rewind()?;
+    Ok(file)
 }
 pub fn validate_process(foreground: u32) -> io::Result<Agent> {
     foreground_agent(foreground)
@@ -231,10 +291,48 @@ fn claude_ready(screen: &str) -> bool {
                     .is_some_and(|mode| mode.ends_with(" on"))
         })
 }
+/// Kimi Code's full-screen composer displays a boxed draft immediately above
+/// its context meter. Restrict acknowledgments to this draft, since history or
+/// model output may also contain text rendered as an image marker.
+pub fn kimi_draft_image(screen: &str) -> Option<u64> {
+    let lines: Vec<_> = screen.lines().collect();
+    let bottom = lines
+        .iter()
+        .rposition(|line| line.trim().starts_with('╰') && line.trim().ends_with('╯'))?;
+    if !lines[bottom + 1..]
+        .iter()
+        .any(|line| line.trim_start().starts_with("context:"))
+    {
+        return None;
+    }
+    let top = lines[..bottom]
+        .iter()
+        .rposition(|line| line.trim().starts_with('╭') && line.trim().ends_with('╮'))?;
+    let draft = lines.get(top + 1..bottom)?;
+    if !draft.first()?.trim_start().starts_with("│ >") {
+        return None;
+    }
+    let highest = draft
+        .iter()
+        .flat_map(|line| line.split("[image #").skip(1))
+        .filter_map(|marker| {
+            let (index, dimensions) = marker.split_once(" (")?;
+            let (width, height) = dimensions.split_once(")]")?.0.split_once('×')?;
+            if width.parse::<u32>().ok()? == 0 || height.parse::<u32>().ok()? == 0 {
+                return None;
+            }
+            index.parse().ok()
+        })
+        .max()
+        .unwrap_or(0);
+    Some(highest)
+}
+
 pub fn ready(agent: Agent, screen: &str) -> bool {
     match agent {
         Agent::Codex => model_ready(screen),
         Agent::Claude => claude_ready(screen),
+        Agent::Kimi => false,
     }
 }
 pub fn highest_image(screen: &str) -> u64 {
@@ -298,6 +396,19 @@ fn retry_test_spawn<T>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_a_kimi_draft_image_can_acknowledge_attachment() {
+        let header = " previous response [image #88 (128×128)]\n \n";
+        let footer = "\n ╰────────────────────────╯\n fixture-image  ~\n              context: 0% (0/62.5k)\n";
+        let draft =
+            |line: &str| format!("{header} ╭────────────────────────╮\n │ > {line} │{footer}");
+        assert_eq!(kimi_draft_image(&draft("")), Some(0));
+        assert_eq!(kimi_draft_image(&draft("[image #1 (16×12)]")), Some(1));
+        assert_eq!(kimi_draft_image(&draft("[image #4 (0×12)]")), Some(0));
+        assert_eq!(kimi_draft_image(&draft("[image #4 (16x12)]")), Some(0));
+        assert_eq!(kimi_draft_image("an answer [image #1 (16×12)]"), None);
+    }
+
     #[test]
     fn history_and_model_output_cannot_acknowledge_a_draft() {
         assert_eq!(
@@ -364,6 +475,8 @@ mod tests {
         let cases = [
             ("codex", Some(Agent::Codex)),
             ("claude", Some(Agent::Claude)),
+            ("kimi", Some(Agent::Kimi)),
+            ("kimi-code", Some(Agent::Kimi)),
             ("claude/versions/9.9.9", Some(Agent::Claude)),
             // npm installs ship the native binary as bin/claude.exe on Linux.
             (
@@ -386,13 +499,51 @@ mod tests {
                 spawn_test_command(std::process::Command::new(&exe).arg("5").process_group(0))
                     .unwrap();
             std::thread::sleep(std::time::Duration::from_millis(50));
-            let found = foreground_agent(child.id());
+            let pid = child.id();
+            let found = foreground_provider_process(pid);
+            if found.is_some_and(|(agent, _)| agent == Agent::Kimi) {
+                assert!(foreground_agent(pid).is_none());
+            }
             child.kill().unwrap();
             child.wait().unwrap();
-            assert_eq!(found, expected, "{relative}");
+            assert_eq!(found, expected.map(|agent| (agent, pid)), "{relative}");
         }
         fs::remove_dir_all(dir).unwrap();
     }
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn node_kimi_requires_the_official_package_entrypoint() {
+        let proc_dir = "/proc/self";
+        assert!(kimi_node_entry(
+            proc_dir,
+            Path::new("/usr/lib/node_modules/@moonshot-ai/kimi-code/dist/main.mjs")
+        ));
+        assert!(!kimi_node_entry(
+            proc_dir,
+            Path::new("/usr/lib/node_modules/other/kimi-code/dist/main.mjs")
+        ));
+        assert!(!kimi_node_entry(
+            proc_dir,
+            Path::new("/usr/lib/node_modules/@moonshot-ai/kimi-code/dist/main.mjs.bak")
+        ));
+    }
+
+    #[test]
+    fn rewritten_kimi_node_title_requires_matching_task_name_and_blank_arguments() {
+        assert!(!kimi_node_title(b"kimi-code\0\0", || Ok("node\n".into())));
+        assert!(kimi_node_title(b"kimi-code\0\0\0", || Ok(
+            "kimi-code\n".into()
+        )));
+        assert!(!kimi_node_title(
+            b"kimi-code\0worker.mjs\0",
+            || unreachable!()
+        ));
+        assert!(!kimi_node_title(b"other-kimi-code\0\0", || unreachable!()));
+        assert!(!kimi_node_title(b"kimi-code\0\0", || Err(
+            io::Error::other("Gone")
+        )));
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn copied_executable_busy_writer_is_retried_then_reaped() {

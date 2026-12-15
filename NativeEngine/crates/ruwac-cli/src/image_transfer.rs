@@ -105,7 +105,11 @@ pub fn send(
         || result["consumed"] != false
         || result["queued"] != true
         || !result["draft_attachment_observed"].is_boolean()
-        || !matches!(result["adapter"].as_str(), Some("codex" | "claude"))
+        || !matches!(
+            result["adapter"].as_str(),
+            Some("codex" | "claude" | "kimi")
+        )
+        || (result["adapter"] == "kimi" && result["draft_attachment_observed"] != true)
     {
         return Err(io::Error::other(
             "Remote PNG hash, dimensions, permissions or destination receipt rejected; inspect the remote draft before retrying",

@@ -307,7 +307,10 @@ async fn connection(
             });
         let stopping = matches!(
             r.method.as_str(),
-            "daemon.stop" | "daemon.stopIfIdle" | "daemon.stopIfEmpty"
+            "daemon.stop"
+                | "daemon.stopIfIdle"
+                | "daemon.stopIfEmpty"
+                | ruwac_protocol::STOP_CONFIRMED
         ) && result.is_ok();
         let value = response(&r.id, result);
         let bytes = ruwac_protocol::encode_frame(&value, response_limit).or_else(|_| {
@@ -319,12 +322,11 @@ async fn connection(
             stream.write_all(&bytes).await?;
             stream.flush().await
         })
-        .await
-        .map_err(|_| std::io::Error::other("write timeout"))?;
+        .await;
         if stopping {
             stop.notify_one();
         }
-        written?;
+        written.map_err(|_| std::io::Error::other("write timeout"))??;
         if stopping {
             return Ok(());
         }

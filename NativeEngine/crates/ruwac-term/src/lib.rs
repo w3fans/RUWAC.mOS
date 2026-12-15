@@ -394,6 +394,20 @@ impl Terminal {
             .filter(|(n, _)| *n == serial)
             .map(|(_, t)| t.as_str())
     }
+    pub fn selection_accepts_pending(&self, serial: u64) -> bool {
+        self.selection_request
+            .as_ref()
+            .is_some_and(|(current, format)| {
+                *current == serial && format("").starts_with("\x1b]52;r;")
+            })
+    }
+
+    /// Inform a RUWAC client that an authorized PRIMARY read is in progress.
+    pub fn selection_pending(&self, serial: u64) -> Option<&'static str> {
+        self.selection_accepts_pending(serial)
+            .then_some("\x1b]52;r;!\x07")
+    }
+
     /// The program's OSC 52 answer for one outstanding read request.
     pub fn selection_reply(&mut self, serial: u64, text: &str) -> Option<String> {
         if self
@@ -672,7 +686,8 @@ impl Terminal {
                 .flags
                 .contains(Flags::WRAPLINE);
             if !wrap {
-                row.truncate(row.trim_end().len());
+                // Match the visible cells used to bind a native selection.
+                row.truncate(row.trim_end_matches(' ').len());
             }
             if row.len() + 1 > 128 * 1024 || bytes + row.len() + 1 > 8 * 1024 * 1024 {
                 break;
@@ -939,7 +954,11 @@ impl Terminal {
             let wrap = g[Point::new(Line(r), Column(self.cols as usize - 1))]
                 .flags
                 .contains(Flags::WRAPLINE);
-            let row = if wrap { row.as_str() } else { row.trim_end() };
+            let row = if wrap {
+                row.as_str()
+            } else {
+                row.trim_end_matches(' ')
+            };
             if text.len() + row.len() + 1 > 128 * 1024 {
                 break;
             }
@@ -1376,6 +1395,19 @@ mod tests {
         }
     }
     #[test]
+    fn history_preserves_nonbreaking_space_at_end_of_a_row() {
+        let mut term = Terminal::new(4, 24);
+        let prompt = "❯\u{a0}";
+        term.feed(format!("response\r\n{prompt}").as_bytes());
+
+        assert_eq!(term.history_page(0, 4)["rows"][1]["text"], prompt);
+        assert_eq!(term.freeze_history().page(0, 4)["rows"][1]["text"], prompt);
+        assert_eq!(
+            term.freeze_styled_history(false).unwrap().page(0, 4)["rows"][1]["text"],
+            prompt
+        );
+    }
+    #[test]
     fn styled_history_preserves_scrolled_unicode_and_snapshot_identity() {
         let mut t = Terminal::new(3, 20);
         t.feed("\x1b[1;31mž界e\u{301}\x1b[0m plain\r\nsecond\r\nthird\r\nfourth".as_bytes());
@@ -1792,6 +1824,26 @@ mod tests {
         );
         assert_eq!(t.selection_reply(request, "hi"), None);
     }
+
+    #[test]
+    fn private_primary_can_acknowledge_without_consuming_the_read() {
+        let mut t = Terminal::new(4, 20);
+        t.feed(b"\x1b]52;p;?\x07");
+        let legacy = t.selection_serials().1.unwrap();
+        assert_eq!(t.selection_pending(legacy), None);
+        t.feed(b"\x1b]52;r;QUJD\x07");
+        assert_eq!(t.selection_serials(), (None, Some(legacy)));
+        assert!(t.feed(b"\x1b]52;r;?\x07").is_empty());
+        let request = t.selection_serials().1.unwrap();
+        assert_eq!(t.selection_pending(legacy), None);
+        assert_eq!(t.selection_pending(request), Some("\x1b]52;r;!\x07"));
+        assert_eq!(
+            t.selection_reply(request, "hi").as_deref(),
+            Some("\x1b]52;r;aGk=\x07")
+        );
+        assert_eq!(t.selection_pending(request), None);
+    }
+
     #[test]
     fn compact_live_render_matches_plain_with_color_unicode_modes_and_restore() {
         let mut t = Terminal::new(12, 60);

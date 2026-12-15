@@ -130,6 +130,7 @@ final class RDPWorker {
     private static var gnomeConnections: [RDPPreferences.GNOMEEndpoint: GNOMEConnection] = [:]
 
     let selectionRelay = PrimaryRelay()
+    var displayOverride: RDPPreferences.Display?
     private(set) var frame: CGImage?
     private(set) var phase = "ready"
     private(set) var message = ""

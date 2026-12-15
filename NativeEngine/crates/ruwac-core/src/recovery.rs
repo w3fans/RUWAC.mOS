@@ -156,6 +156,10 @@ pub fn checkpoint_sessions(path: &Path) -> io::Result<Option<Vec<Value>>> {
 }
 
 impl Store {
+    pub(super) fn restart_path(&self) -> io::Result<PathBuf> {
+        std::path::absolute(&self.path)
+    }
+
     /// Parent must already be a private directory. A separate lock prevents two
     /// different sockets from sharing an explicit checkpoint simultaneously.
     pub fn open(path: &Path) -> io::Result<Self> {
@@ -204,12 +208,14 @@ impl Store {
             .map_err(|_| io::Error::other("checkpoint JSON/schema rejected; original preserved"))?;
         Ok(Some(value))
     }
-    fn save(&self, checkpoint: Checkpoint) -> std::result::Result<(), String> {
+    fn save(&self, checkpoint: Checkpoint, force_write: bool) -> std::result::Result<(), String> {
         let mut written = self
             .written
             .lock()
             .map_err(|_| "checkpoint writer failed")?;
-        if written.is_some_and(|r| r >= checkpoint.revision) {
+        if written
+            .is_some_and(|r| r > checkpoint.revision || (!force_write && r == checkpoint.revision))
+        {
             return Ok(());
         }
         for pane in &checkpoint.panes {
@@ -338,7 +344,7 @@ impl State {
             .iter()
             .any(|s| !s.size_policy.is_legacy())
         {
-            checkpoint.schema = 7;
+            checkpoint.schema = ruwac_protocol::TERMINAL_CHECKPOINT_SCHEMA_MAX;
         }
         checkpoint
     }
@@ -350,7 +356,7 @@ impl State {
             return Ok(());
         };
         let invalid = || io::Error::other("checkpoint resource graph rejected; original preserved");
-        if !matches!(saved.schema, 1 | 2 | 3 | 4 | 5 | 6 | 7)
+        if !(1..=ruwac_protocol::TERMINAL_CHECKPOINT_SCHEMA_MAX).contains(&saved.schema)
             || saved.sessions.len() > 64
             || saved.windows.len() > 128
             || saved.panes.len() > 128
@@ -455,17 +461,24 @@ impl State {
         let tx = self.tx.clone();
         self.checkpoint_pending = true;
         tokio::task::spawn_blocking(move || {
-            let result = store.save(saved);
+            let result = store.save(saved, false);
             let _ = tx.blocking_send(Message::Saved(revision, result));
         });
     }
     pub(super) async fn checkpoint(&mut self) -> std::result::Result<(), String> {
+        self.write_checkpoint(false).await
+    }
+
+    pub(super) async fn write_checkpoint(
+        &mut self,
+        force_write: bool,
+    ) -> std::result::Result<(), String> {
         let Some(store) = self.store.clone() else {
             return Ok(());
         };
         let saved = self.saved();
         let revision = saved.revision;
-        let result = tokio::task::spawn_blocking(move || store.save(saved))
+        let result = tokio::task::spawn_blocking(move || store.save(saved, force_write))
             .await
             .map_err(|_| "checkpoint worker stopped".to_string())?;
         match result {

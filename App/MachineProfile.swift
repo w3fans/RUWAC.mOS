@@ -144,6 +144,7 @@ struct RDPPreferences: Codable, Hashable, Sendable {
         case native = "Native"
         case stretch = "Stretch"
         var id: Self { self }
+        var title: String { self == .fit ? "Fit to Window" : rawValue }
     }
 
     enum ClipboardPolicy: String, Codable, CaseIterable, Identifiable, Sendable {
@@ -168,7 +169,7 @@ struct RDPPreferences: Codable, Hashable, Sendable {
     var port: Int?
     var username = ""
     var domain = ""
-    var display: Display = .dynamic
+    var display: Display = .fit
     var fullscreen = false
     var clipboard = false
     var clipboardPolicy: ClipboardPolicy?
@@ -254,6 +255,21 @@ struct Machine: Identifiable, Codable, Hashable, Sendable {
     var isExample: Bool { id == Self.example.id }
     var isLocal: Bool { id == Self.local.id }
     var profile: MachineDetails { details ?? MachineDetails() }
+
+    func copyForEditing() -> Machine {
+        var copy = self
+        copy.id = UUID()
+        copy.name = String(name.prefix(251)) + " Copy"
+        var settings = profile
+        settings.lastUsed = nil
+        settings.ssh.savedPassword = nil
+        settings.inheritance?.sshCredential = false
+        settings.inheritance?.rdpCredential = false
+        if settings.rdp.trust?.hasPrefix("pin-") == true { settings.rdp.trust = nil }
+        copy.details = settings
+        copy.groupCredentials = nil
+        return copy
+    }
 
     func matches(_ query: String) -> Bool {
         let fields = [name, profile.group, host, user, profile.rdp.host, profile.rdp.username,

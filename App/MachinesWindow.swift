@@ -7,6 +7,7 @@ private enum WorkspaceTabPreference {
     static let twoRows = "mac-two-tab-rows-v1"
 }
 
+private struct RDPFitAction: FocusedValueKey { typealias Value = () -> Void }
 private struct UpdatedEngineAction: FocusedValueKey { typealias Value = () -> Void }
 private struct AgentsMenuAction: FocusedValueKey { typealias Value = () -> Void }
 private struct MachineLibraryAction: FocusedValueKey { typealias Value = () -> Void }
@@ -16,6 +17,11 @@ private struct SaveWorkspaceAction: FocusedValueKey { typealias Value = () -> Vo
 private struct RestoreWorkspaceAction: FocusedValueKey { typealias Value = () -> Void }
 
 extension FocusedValues {
+    fileprivate var fitRemoteDesktop: (() -> Void)? {
+        get { self[RDPFitAction.self] }
+        set { self[RDPFitAction.self] = newValue }
+    }
+
     fileprivate var openUpdatedEngine: (() -> Void)? {
         get { self[UpdatedEngineAction.self] }
         set { self[UpdatedEngineAction.self] = newValue }
@@ -55,6 +61,7 @@ extension FocusedValues {
 struct WorkspaceCommands: Commands {
     @AppStorage(WorkspaceTabPreference.compact) private var compactTabs = false
     @AppStorage(WorkspaceTabPreference.twoRows) private var twoTabRows = false
+    @FocusedValue(\.fitRemoteDesktop) private var fitRemoteDesktop
     @FocusedValue(\.openUpdatedEngine) private var openUpdatedEngine
     @FocusedValue(\.openMachineLibrary) private var openMachines
     @FocusedValue(\.manageMachineLibrary) private var manageMachines
@@ -64,6 +71,10 @@ struct WorkspaceCommands: Commands {
     @FocusedValue(\.restoreWorkspace) private var restoreWorkspace
 
     var body: some Commands {
+        CommandGroup(after: .toolbar) {
+            Button("Fit Remote Desktop to Window") { fitRemoteDesktop?() }
+                .disabled(fitRemoteDesktop == nil)
+        }
         CommandMenu("Machines") {
             Button("Toggle Machines Sidebar") { openMachines?() }
                 .disabled(openMachines == nil)
@@ -120,6 +131,7 @@ struct MachinesWindow: View {
     @State private var machinesSidebar = MachineSidebarPresentation()
     @State private var showMachines = false
     @State private var machineToEdit: Machine.ID?
+    @State private var newRDP: Machine?
     @State private var showAgents = false
     private enum AfterAgents { case machines, quickAdd }
     @State private var afterAgents: AfterAgents?
@@ -209,6 +221,7 @@ struct MachinesWindow: View {
                 .frame(width: 0, height: 0)
             WorkspaceWindowRegistration(workspace: workspace, windows: windows).frame(width: 0, height: 0)
         }
+        .focusedSceneValue(\.fitRemoteDesktop, fitRemoteDesktop)
         .focusedSceneValue(\.openUpdatedEngine, updatedEngineAction)
         .focusedSceneValue(\.openMachineLibrary, toggleMachines)
         .focusedSceneValue(\.manageMachineLibrary, manageMachines)
@@ -242,6 +255,15 @@ struct MachinesWindow: View {
             saveCheckpoint()
         }
         .onChange(of: splitLayouts) { _, _ in saveCheckpoint() }
+        .sheet(item: $newRDP) { machine in
+            MachineEditor(machine: machine, resolve: resolver.resolve) { updated, connect, _ in
+                try MachineLibraryStore(preferences: windows.preferences).addQuickMachine(updated)
+                newRDP = nil
+                if connect {
+                    launch(updated.profile.connection.usesRDP ? .remoteDesktop : .shell, machine: updated)
+                }
+            }
+        }
         .sheet(isPresented: $showMachines) {
             MachineLibrary(machines: machines, resolver: resolver, openMachineIDs: { openMachineIDs },
                            launch: launch, initiallyEditing: machineToEdit)
@@ -320,13 +342,46 @@ struct MachinesWindow: View {
         }
     }
 
+    private var fitRemoteDesktop: (() -> Void)? {
+        guard let desktop = tabs.first(where: { $0.id == selectedTab })?.state.desktop else { return nil }
+        return { desktop.displayOverride = .fit }
+    }
+
+    private func openLocalTerminal() {
+        do {
+            _ = try LocalEngine.open()
+            let launch = TerminalRecipe.localShell
+            append(WorkspaceTab(title: "Terminal", icon: "terminal",
+                                content: .daemonTerminal(launch, TerminalRecipe.localSessionName()),
+                                terminalRecipe: .local))
+        } catch { issue = error.localizedDescription }
+    }
+
     private var tabBar: some View {
         HStack(spacing: 6) {
-            Button("Machines", systemImage: "server.rack", action: toggleMachines)
+            Button("Machines", systemImage: "desktopcomputer", action: toggleMachines)
                 .accessibilityValue(machinesVisible ? "Shown" : "Hidden")
                 .help("Toggle Machines (Option-M)")
-            Button("Agents", systemImage: "sparkle") { showAgents = true }
-                .labelStyle(.iconOnly)
+            Button("New RDP", systemImage: "display") {
+                var details = MachineDetails()
+                details.connection = .remoteDesktop
+                newRDP = Machine(details: details)
+            }
+            Button("Terminal", systemImage: "terminal", action: openLocalTerminal)
+                .help("New Local Terminal · Right-click for SSH hosts")
+                .contextMenu {
+                    SSHHostShortcutItems(shortcuts: SSHHostShortcuts(resolver.effectiveMachines), request: runSSHShortcut)
+                }
+            Menu {
+                let hosts = machines.filter { $0.profile.connection.usesSSH }
+                ForEach(hosts) { machine in
+                    Button(machine.name) { launch(.files, machine: machine) }
+                }
+                if !hosts.isEmpty { Divider() }
+                Button("Manage Machines…", action: manageMachines)
+            } label: { Label("Files", systemImage: "folder") }
+            .fixedSize()
+            Button("Agents", systemImage: "flask") { showAgents = true }
                 .help("Show Agents (Option-A)")
             Divider().frame(height: 20)
             VStack(spacing: compactTabs ? 2 : 3) {
@@ -347,19 +402,9 @@ struct MachinesWindow: View {
             .accessibilityValue(mapsKeys ? "On" : "Off")
             .help("Map Keys (tap Right Option)")
             if selectedLayout != nil { layoutMenu }
-            Button("New Local Terminal", systemImage: "plus") {
-                do {
-                    _ = try LocalEngine.open()
-                    let launch = TerminalRecipe.localShell
-                    append(WorkspaceTab(title: "Terminal", icon: "terminal",
-                                        content: .daemonTerminal(launch, TerminalRecipe.localSessionName()),
-                                        terminalRecipe: .local))
-                } catch { issue = error.localizedDescription }
-            }
-            .labelStyle(.iconOnly)
-            .help("New Local Terminal · Right-click for SSH hosts")
-            .contextMenu {
-                SSHHostShortcutItems(shortcuts: SSHHostShortcuts(resolver.effectiveMachines), request: runSSHShortcut)
+            if let fitRemoteDesktop {
+                Button("Fit to Window", systemImage: "arrow.down.right.and.arrow.up.left", action: fitRemoteDesktop)
+                    .help("Scale the remote desktop to the available space")
             }
         }
         .padding(.horizontal, 10)
@@ -897,10 +942,15 @@ struct MachineLibrary: View {
             }
         }
         .sheet(item: $editing) { machine in
-            MachineEditor(machine: machine, resolve: resolver.resolve) { updated, connect, forgotten in
-                store.edit(forgetting: forgotten) { rows in
-                    if let index = rows.firstIndex(where: { $0.id == updated.id }) { rows[index] = updated }
-                    else { rows.append(updated) }
+            let existing = machines.contains { $0.id == machine.id }
+            let copy: ((Machine) -> Void)? = existing ? { editing = $0 } : nil
+            MachineEditor(machine: machine, resolve: resolver.resolve, copyMachine: copy) { updated, connect, forgotten in
+                if existing {
+                    store.edit(forgetting: forgotten) { rows in
+                        if let index = rows.firstIndex(where: { $0.id == updated.id }) { rows[index] = updated }
+                    }
+                } else {
+                    try store.addQuickMachine(updated)
                 }
                 selected = updated.id
                 editing = nil

@@ -58,7 +58,7 @@ pub fn attach_staged(
     expected_pid: Option<u64>,
     call: &impl Fn(&Request) -> io::Result<Value>,
 ) -> io::Result<Value> {
-    let preflight = (|| -> io::Result<(u64, u64)> {
+    let preflight = (|| -> io::Result<(u64, String)> {
         let job = call(&request("job.query", json!({"pane":pane})))?;
         let pid = job["result"]["foreground"]["pid"]
             .as_u64()
@@ -67,7 +67,7 @@ pub fn attach_staged(
             return Err(io::Error::other("Image target changed during SSH transfer"));
         }
         let screen = call(&request("pane.capture", json!({"pane":pane,"lines":100})))?;
-        let before = highest_image(screen["result"]["text"].as_str().unwrap_or(""));
+        let before = screen["result"]["text"].as_str().unwrap_or("").to_owned();
         Ok((pid, before))
     })();
     let (pid, before) = match preflight {
@@ -107,6 +107,14 @@ pub fn attach_staged(
             )));
         }
     };
+    let draft_image = |screen: &str| {
+        if adapter == "kimi" {
+            guard::kimi_draft_image(screen).unwrap_or(0)
+        } else {
+            highest_image(screen)
+        }
+    };
+    let before = draft_image(&before);
     let end = Instant::now() + Duration::from_secs(3);
     let mut observed = false;
     while Instant::now() < end {
@@ -115,11 +123,17 @@ pub fn attach_staged(
             break;
         }
         let screen = call(&request("pane.capture", json!({"pane":pane,"lines":100})))?;
-        if highest_image(screen["result"]["text"].as_str().unwrap_or("")) > before {
+        if draft_image(screen["result"]["text"].as_str().unwrap_or("")) > before {
             observed = true;
             break;
         }
         std::thread::sleep(Duration::from_millis(40));
+    }
+    if adapter == "kimi" && !observed {
+        return Err(io::Error::other(format!(
+            "Kimi did not show a new draft image; staged PNG retained at {}",
+            staged.path.display()
+        )));
     }
     // Keep the staged file: the agent reads it when the user explicitly submits their draft.
     Ok(

@@ -12,6 +12,10 @@ This contract applies the primary RUWAC engineering rules from [the pinned publi
 - Attached RUWAC clients negotiate `runs-v1` history styles. Wheel scrollback retains the available foreground, background and text attributes, including from a nested client. Plain copy remains available with older engines. When the style budget is reached, newer retained styles remain visible and older rows still carry their original text.
 - Do not alter test expectations to make a regression pass. Preserve material warnings and security findings. Review dependency changes with locked versions, licensing and advisory evidence.
 
+## Fedora 0.6.27
+
+The shared engine tracks [Fedora 0.6.27](https://github.com/w3fans/RUWAC/tree/b5180852fc976f7cbfe8a9f99a372f7b1c6b72dd) using the existing macOS private peer, process, and workspace adapters. The protocol keeps v0 framing. Native macOS windows already restore their checkpoints and use their existing routes to attach to older engines. The Mac CLI can activate its installed engine while keeping older engines with live programs available. Fedora's GTK controls, DNF provisioning, PipeWire voice routing, local dictation UI and managed Kimi clipboard launch remain platform-specific.
+
 ## Fedora changes through 0.4.99
 
 The Mac source includes the applicable behavior from Fedora 0.4.96 through 0.4.99. The [Fedora 0.4.99 source](https://github.com/w3fans/RUWAC/tree/50fde14feafbb158a91afd3a027b6006a98fe99c) retains protocol v0 framing and request definitions from 0.4.95.

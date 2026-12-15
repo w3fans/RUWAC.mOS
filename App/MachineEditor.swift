@@ -14,9 +14,11 @@ struct MachineEditor: View {
     private let originalMachine: Machine
     private let originalCredentialMachine: Machine
     private let resolve: (Machine) -> Machine
-    let save: (Machine, Bool, Machine?) -> Void
+    let save: (Machine, Bool, Machine?) throws -> Void
+    let copyMachine: ((Machine) -> Void)?
 
-    init(machine: Machine, resolve: @escaping (Machine) -> Machine = { $0 }, save: @escaping (Machine, Bool, Machine?) -> Void) {
+    init(machine: Machine, resolve: @escaping (Machine) -> Machine = { $0 }, copyMachine: ((Machine) -> Void)? = nil,
+         save: @escaping (Machine, Bool, Machine?) throws -> Void) {
         _machine = State(initialValue: machine)
         _details = State(initialValue: machine.profile)
         _tags = State(initialValue: machine.profile.tags.joined(separator: ", "))
@@ -27,6 +29,7 @@ struct MachineEditor: View {
         originalCredentialMachine = resolve(ownCredential)
         self.resolve = resolve
         self.save = save
+        self.copyMachine = copyMachine
     }
 
     var body: some View {
@@ -73,6 +76,9 @@ struct MachineEditor: View {
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Save & Connect") { commit(connect: true) }
                 Button("Save") { commit(connect: false) }.keyboardShortcut(.defaultAction)
+                if let copyMachine {
+                    Button("Copy Machine") { copyMachine(originalMachine.copyForEditing()) }
+                }
             }
             .padding(14)
         }
@@ -211,7 +217,7 @@ struct MachineEditor: View {
                 ForEach(RDPPreferences.ServerMode.allCases) { Text($0.title).tag($0) }
             }
             Picker("Display", selection: $details.rdp.display) {
-                ForEach(RDPPreferences.Display.allCases) { Text($0.rawValue).tag($0) }
+                ForEach(RDPPreferences.Display.allCases) { Text($0.title).tag($0) }
             }
             Toggle("Start fullscreen", isOn: $details.rdp.fullscreen)
             Picker("Clipboard", selection: Binding {
@@ -284,7 +290,7 @@ struct MachineEditor: View {
                 }
             }
             if forgetSSHPassword { try SSHCredentials.forget(originalCredentialMachine) }
-            save(machine, connect, forgetSSHPassword ? originalCredentialMachine : nil)
+            try save(machine, connect, forgetSSHPassword ? originalCredentialMachine : nil)
         } catch { issue = error.localizedDescription }
     }
 }

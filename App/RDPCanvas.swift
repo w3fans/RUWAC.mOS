@@ -12,7 +12,11 @@ struct RDPCanvas: NSViewRepresentable {
 
     var focusRequest = 0
 
-    func makeNSView(context: Context) -> RDPImageView { RDPImageView(frame: .zero) }
+    func makeNSView(context: Context) -> RDPImageView {
+        let view = RDPImageView(frame: .zero)
+        view.clipsToBounds = true
+        return view
+    }
 
     func updateNSView(_ view: RDPImageView, context: Context) {
         view.send = send
@@ -240,7 +244,7 @@ final class RDPImageView: NSView {
         drawing.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1)
     }
 
-    private func imageRect(_ image: CGImage) -> NSRect {
+    func imageRect(_ image: CGImage) -> NSRect {
         if display == .stretch { return bounds }
         let size = NSSize(width: image.width, height: image.height)
         let ratio = display == .native ? 1 : min(bounds.width / size.width, bounds.height / size.height)

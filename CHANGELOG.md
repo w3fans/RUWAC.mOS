@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Adopt the Fedora 0.6.27 shared Rust engine, including updated terminal selection, guarded clipboard delivery, SSH attachment cleanup, and explicit activation of the installed engine.
+- Add New RDP, Terminal, Files, and Agents actions to the workspace header. Use the same application artwork as Linux.
+- Default new RDP connections to Fit to Window and offer the action from the header and View menu.
+- Copy Machine opens a new draft with a fresh identity. The copy asks for its own endpoint certificate approval and credentials.
+
 - Add opt-in live Fedora GNOME Remote Desktop verification for the native window move and subsequent resize.
 
 - Add optional native acceptance against an actual Fedora Secret Service through host-key-pinned OpenSSH.

@@ -1,16 +1,16 @@
 {
   "repository": "https://github.com/w3fans/RUWAC",
-  "product_version": "0.4.99",
-  "commit": "50fde14feafbb158a91afd3a027b6006a98fe99c",
+  "product_version": "0.6.27",
+  "commit": "b5180852fc976f7cbfe8a9f99a372f7b1c6b72dd",
   "contract_revision": "mac-acceptance-10",
   "contracts": {
-    "CONTRIBUTING.md": "c03db518b7f30b490b9a5de1c76e0154f326c94cc3612fd4b03f08c856d04e11",
-    "SECURITY.md": "9534eaeb66fd1e678f8c368f543ff27810f1b8d4b128e737dafb10948aaee5c1",
+    "CONTRIBUTING.md": "aa26f07a1967582983f8573fb48fcceca1e58b3053f068a138110013e883ca67",
+    "SECURITY.md": "e7aadd2e9f4fb6027ee3c2594bac5f705499606b64ddc4e08f7b8e51dff49d8c",
     "architecture/01-ARCHITECTURE.md": "a03b0f76b6dd7e62760077ae70ef2720e4cd33c35a46a7e0704ae02489d852b2",
     "architecture/02-PROTOCOL-V0.md": "7b10e58352037633330c79784a777d84fca0e386ea89c9fdff71237e0dc1a1be",
     "architecture/03-ACCEPTANCE-MATRIX.md": "c05aaad97b1791eea0af1671cee6e0911334f90761bcfc206d9a2e2f0a571be9",
     "spec/RUWAC_FILES.md": "0e13d7f161ed67c4593435f65d7d48b58bcc161732faa352126fc78e432597bf",
-    ".github/workflows/quality.yml": "eb485c7e1865926a3b8201f54da0f2b2c197694e7fade6da17e7d136790d775f",
+    ".github/workflows/quality.yml": "8674dd58cceab8da831062649c25073655f3be7f7fb8c77c568e2a8f1b600399",
     "spec/RUWAC_TERMINAL_CONNECTION_ACCEPTANCE.md": "1290e4b29f814534629017db86eaf0c0bafecac4b88da9d060d7915c3be6a4df"
   },
   "fixtures": {
@@ -38,6 +38,7 @@
     "Tests/Fixtures/nested_mouse.py": "Preserve all eleven assertions from primary ruwac/tests/integration/nested_mouse.py at 9c2d9d5d2f36be7cc9a9a73afbdd97a6baf58a07 using the private daemon and framed client. Both generated programs restore the tty. Compile the alternate-screen codex fixture as a native executable.",
     "Tests/Fixtures/atomic_paste.py": "Port primary ruwac/tests/integration/atomic_paste.py at 9c2d9d5d2f36be7cc9a9a73afbdd97a6baf58a07 to the shared framed client, private daemon and pinned receiver. Retain the real expiry and exact byte comparison.",
     "Tests/Fixtures/checkpoint_consistency.py": "Port the seven primary ruwac/tests/integration/checkpoint_consistency.py cases at 9c2d9d5d2f36be7cc9a9a73afbdd97a6baf58a07, using process start observations available on Darwin and restarting a generated daemon with the same checkpoint file.",
-    "Tests/Fixtures/multiplexer_commands.py": "Port the five primary ruwac/tests/integration/multiplexer_commands.py groups at 9c2d9d5d2f36be7cc9a9a73afbdd97a6baf58a07, using the existing framed client and private daemon and retaining optional previous-engine coverage."
+    "Tests/Fixtures/multiplexer_commands.py": "Port the five primary ruwac/tests/integration/multiplexer_commands.py groups at 9c2d9d5d2f36be7cc9a9a73afbdd97a6baf58a07, using the existing framed client and private daemon and retaining optional previous-engine coverage.",
+    "App/RUWAC.icns": "Rasterize ruwac/packaging/si.z4.ruwac.svg from the pinned upstream tree at standard Mac app icon sizes. App/Resources/RUWAC.svg retains the artwork verbatim."
   }
 }

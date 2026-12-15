@@ -33,13 +33,13 @@
     "src/tty/windows/conpty.rs": "62abd7e72af144ae1f1c359538e18cceaa97741382efa94e001f397510eef416"
   },
   "local_changes": {
-    "src/term/mod.rs": "Add read-only primary_grid accessor only",
+    "src/term/mod.rs": "Add the read-only primary_grid accessor and recognize the RUWAC read-only OSC 52 PRIMARY selector",
     "Cargo.toml": "Disable upstream unit/reference targets; large upstream test fixtures are retained in private evaluation cache, not this library source subset",
     "src/grid/row.rs": "Add one transient checkpoint token per row, omitted from serialization and cloning",
     "src/grid/storage.rs": "Clear checkpoint tokens on row mutation and reflow, and swap complete rows through the safe slice operation"
   },
   "patched_files_sha256": {
-    "src/term/mod.rs": "812c1f63f8d5eb27eea2b1d89437a0f1d5a5f8de5a0fff6a502baf8ee10ed4f5",
+    "src/term/mod.rs": "828ce32a1d46b0036bedc4b89373f120d62b1d6af9daafbbfcfa2baaa00d4066",
     "Cargo.toml": "3cf52a7871518d4c9b7babcdd9c9d48f907bc9af9544e89caef69b38b3b2d5c5",
     "src/tty/windows/mod.rs": "39a6f88afaf9bf2db72c1e46a2be443625236331099af8b256d77641ceb7852f",
     "src/grid/row.rs": "491ade544aa432e715abbcfd02810fd6e13a851da3ba4d2303c154aa1d2db115",

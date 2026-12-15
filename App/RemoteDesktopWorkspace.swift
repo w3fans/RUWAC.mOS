@@ -61,6 +61,7 @@ struct RemoteDesktopWorkspace: View {
             GeometryReader { geometry in
                 viewportContent(height: geometry.size.height)
                     .frame(width: geometry.size.width, height: geometry.size.height)
+                    .clipped()
                     .onChange(of: RDPViewportSize(geometry.size), initial: true) { _, size in
                         viewport.record(size, at: .now)
                     }
@@ -141,6 +142,8 @@ struct RemoteDesktopWorkspace: View {
         }
     }
 
+    private var displayMode: RDPPreferences.Display { worker.displayOverride ?? settings.display }
+
     private var controls: some View {
         HStack {
             Label(machine.name, systemImage: "display").font(.headline).lineLimit(1)
@@ -156,8 +159,8 @@ struct RemoteDesktopWorkspace: View {
             if let selectionIssue = worker.selectionRelay.message {
                 Image(systemName: "cursorarrow.rays").help(selectionIssue).accessibilityLabel(selectionIssue)
             }
-            Picker("Display", selection: $settings.display) {
-                ForEach(RDPPreferences.Display.allCases) { Text($0.rawValue).tag($0) }
+            Picker("Display", selection: Binding(get: { displayMode }, set: { worker.displayOverride = $0 })) {
+                ForEach(RDPPreferences.Display.allCases) { Text($0.title).tag($0) }
             }
             .labelsHidden()
             .fixedSize()
@@ -195,7 +198,7 @@ struct RemoteDesktopWorkspace: View {
     private func viewportContent(height: CGFloat) -> some View {
         ZStack {
             if worker.isRunning {
-                RDPCanvas(image: worker.frame, display: settings.display, selected: active,
+                RDPCanvas(image: worker.frame, display: displayMode, selected: active,
                           send: sendManual, focus: setFocus, resize: requestResize,
                           selectionPaste: selectionPaste, focusRequest: focusRequest)
                 if worker.frame == nil {
@@ -299,7 +302,7 @@ struct RemoteDesktopWorkspace: View {
 
     private func connect(usingSavedCredentials: Bool = false) {
         issue = nil
-        if settings.display == .dynamic {
+        if displayMode == .dynamic {
             pendingConnection = PendingConnection(settings: settings, useSavedCredentials: usingSavedCredentials,
                                                   savedProfile: savedProfile)
         } else if !usingSavedCredentials || loadInitialCredentials() {

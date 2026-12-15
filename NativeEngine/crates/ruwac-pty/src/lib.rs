@@ -9,10 +9,14 @@ use std::{
     sync::{Arc, Mutex, mpsc},
     thread,
 };
+struct Input {
+    bytes: Vec<u8>,
+    allowed: Option<Box<dyn FnOnce() -> bool + Send>>,
+}
 pub struct Pty {
     pub pid: u32,
     master: Box<dyn MasterPty + Send>,
-    input: Option<mpsc::SyncSender<Vec<u8>>>,
+    input: Option<mpsc::SyncSender<Input>>,
     child: Arc<Mutex<Box<dyn Child + Send + Sync>>>,
 }
 impl Pty {
@@ -69,7 +73,7 @@ impl Pty {
         let child = pair.slave.spawn_command(cmd).map_err(|e| e.to_string())?;
         let pid = child.process_id().ok_or("child PID unavailable")?;
         drop(pair.slave);
-        let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(64);
+        let (tx, rx) = mpsc::sync_channel::<Input>(64);
         // Own the child before starting the workers so a failed spawn reaps it.
         let pty = Self {
             pid,
@@ -78,8 +82,15 @@ impl Pty {
             child: Arc::new(Mutex::new(child)),
         };
         let writer_worker = move || {
-            while let Ok(b) = rx.recv() {
-                if writer.write_all(&b).and_then(|_| writer.flush()).is_err() {
+            while let Ok(input) = rx.recv() {
+                if !input.allowed.is_none_or(|allowed| allowed()) {
+                    continue;
+                }
+                if writer
+                    .write_all(&input.bytes)
+                    .and_then(|_| writer.flush())
+                    .is_err()
+                {
                     break;
                 }
             }
@@ -156,14 +167,49 @@ impl Pty {
             .map_err(|e| format!("could not start PTY reader: {e}"))?;
         Ok(pty)
     }
+    /// Recheck kernel foreground ownership in a short off-actor delivery.
+    pub fn foreground_guard(
+        &self,
+        group: i32,
+    ) -> std::io::Result<impl Fn() -> bool + Send + use<>> {
+        let master = self
+            .master
+            .as_raw_fd()
+            .ok_or_else(|| std::io::Error::other("PTY foreground descriptor unavailable"))?;
+        let fd = unsafe { libc::fcntl(master, libc::F_DUPFD_CLOEXEC, 0) };
+        if fd < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        let fd = unsafe { OwnedFd::from_raw_fd(fd) };
+        Ok(move || unsafe { libc::tcgetpgrp(fd.as_raw_fd()) == group })
+    }
     pub fn foreground_group(&self) -> Option<i32> {
         self.master.process_group_leader()
     }
-    pub fn send(&self, b: Vec<u8>) -> Result<(), String> {
+    pub fn send(&self, bytes: Vec<u8>) -> Result<(), String> {
+        self.queue_input(Input {
+            bytes,
+            allowed: None,
+        })
+    }
+
+    /// Check deferred clipboard input again at the actual PTY write boundary.
+    pub fn send_guarded(
+        &self,
+        bytes: Vec<u8>,
+        allowed: impl FnOnce() -> bool + Send + 'static,
+    ) -> Result<(), String> {
+        self.queue_input(Input {
+            bytes,
+            allowed: Some(Box::new(allowed)),
+        })
+    }
+
+    fn queue_input(&self, input: Input) -> Result<(), String> {
         self.input
             .as_ref()
             .ok_or("pane closed")?
-            .try_send(b)
+            .try_send(input)
             .map_err(|e| e.to_string())
     }
     pub fn resize(&self, rows: u16, cols: u16) -> Result<(), String> {
@@ -268,6 +314,50 @@ fn disable_flow_control(fd: std::os::fd::RawFd) {
 mod flow_control_tests {
     use super::*;
     use std::time::{Duration, Instant};
+    #[test]
+    fn guarded_input_is_rechecked_after_waiting_in_the_writer_queue() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let (events, received) = mpsc::channel();
+        let pty = Pty::spawn(
+            &[
+                "/usr/bin/python3".into(),
+                "-c".into(),
+                "import sys, tty; tty.setraw(0); print('ready', flush=True); print(sys.stdin.buffer.readline().hex(), flush=True)".into(),
+            ],
+            24,
+            80,
+            move |data| { let _ = events.send(data); },
+        ).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut output = Vec::new();
+        while Instant::now() < deadline && !output.windows(5).any(|w| w == b"ready") {
+            output.extend(received.recv_timeout(Duration::from_secs(2)).unwrap());
+        }
+        assert!(output.windows(5).any(|w| w == b"ready"));
+        let (blocked, writer_ready) = mpsc::sync_channel(0);
+        let (unblock, wait) = mpsc::sync_channel(0);
+        pty.send_guarded(b"a".to_vec(), move || {
+            blocked.send(()).is_ok() && wait.recv_timeout(Duration::from_secs(2)).is_ok()
+        })
+        .unwrap();
+        writer_ready.recv_timeout(Duration::from_secs(2)).unwrap();
+        let current = Arc::new(AtomicBool::new(true));
+        let check = current.clone();
+        pty.send_guarded(vec![0x16], move || check.load(Ordering::Acquire))
+            .unwrap();
+        pty.send(b"b\n".to_vec()).unwrap();
+        current.store(false, Ordering::Release);
+        unblock.send(()).unwrap();
+        loop {
+            let bytes = received.recv_timeout(Duration::from_secs(2)).unwrap();
+            if bytes.is_empty() {
+                break;
+            }
+            output.extend(bytes);
+        }
+        assert_eq!(output, b"ready\n61620a\n");
+    }
+
     #[test]
     fn new_panes_start_without_xon_xoff() {
         let (events, received) = mpsc::channel();

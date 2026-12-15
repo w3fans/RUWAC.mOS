@@ -16,6 +16,19 @@ struct RDPCanvasTests {
         #expect(!canvas.isAccessibilityElement())
     }
 
+    @Test func fitsTheEntireRemoteImageInsideANarrowWorkspace() throws {
+        let canvas = RDPImageView(frame: NSRect(x: 0, y: 0, width: 320, height: 300))
+        let image = try frame()
+        canvas.display = .native
+        #expect(canvas.imageRect(image).width == 640)
+        canvas.display = .fit
+        #expect(canvas.imageRect(image) == NSRect(x: 0, y: 30, width: 320, height: 240))
+        #expect(RDPPreferences().display == .fit)
+
+        let encoded = try JSONEncoder().encode(RDPPreferences(display: .dynamic))
+        #expect(try JSONDecoder().decode(RDPPreferences.self, from: encoded).display == .dynamic)
+    }
+
     @Test func renegotiatesScalingAtTheSameNativeViewportSize() async throws {
         let bounds = NSRect(x: 0, y: 0, width: 641, height: 480)
         let window = FixtureWindow(contentRect: bounds, styleMask: [.titled], backing: .buffered, defer: false)

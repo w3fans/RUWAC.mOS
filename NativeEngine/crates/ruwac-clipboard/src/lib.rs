@@ -15,6 +15,11 @@ pub struct Receipt {
 pub const MAX_IMAGE_BYTES: usize = 64 * 1024 * 1024;
 pub const MAX_DESKTOP_TEXT: usize = 1024 * 1024;
 /// File transport is local-only. No encoded image enters the JSON control frame.
+/// A stable digest for correlating clipboard transport data across processes.
+pub fn digest(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
+
 pub fn stage_png(input: &Path, dir: &Path) -> Result<Receipt, String> {
     stage_png_with_limit(input, dir, MAX_IMAGE_BYTES)
 }

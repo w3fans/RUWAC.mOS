@@ -3,6 +3,26 @@ import Testing
 @testable import RUWAC
 
 struct MachineProfileTests {
+    @Test func copiesEndpointSettingsWithFreshIdentityAndApproval() {
+        var settings = MachineDetails()
+        settings.connection = .both
+        settings.rdp.host = "rdp.example.test"
+        settings.rdp.trust = "pin-sha256:fixture"
+        settings.ssh.savedPassword = true
+        settings.inheritance = MachineGroup.Inheritance(connection: true, sshCredential: true, rdpCredential: true)
+        let original = Machine(name: "Fixture", host: "ssh.example.test", details: settings)
+        let copy = original.copyForEditing()
+        #expect(copy.id != original.id)
+        #expect(copy.name == "Fixture Copy")
+        #expect(copy.host == original.host)
+        #expect(copy.profile.rdp.host == settings.rdp.host)
+        #expect(copy.profile.rdp.trust == nil)
+        #expect(copy.profile.ssh.savedPassword != true)
+        #expect(copy.profile.inheritance?.rdpCredential == false)
+        #expect(copy.profile.inheritance?.sshCredential == false)
+        #expect(original.profile.rdp.trust == "pin-sha256:fixture")
+    }
+
     @Test func readsVersionOneBookmarksAndKeepsTheirIdentity() throws {
         let saved = Data(#"""
             {"id":"E7A676C1-42B2-448B-8164-D11E07FEF2ED","name":"Lab","host":"lab.example",

@@ -9,6 +9,8 @@ mod mac_desktop;
 mod nested_image;
 mod multiplexer;
 mod remote;
+mod restart;
+mod ssh_image_view;
 mod startup;
 mod workspace_api;
 use ruwac_protocol::{Request, read_frame, request, write_frame};
@@ -491,8 +493,53 @@ fn gui_entry() -> io::Result<PathBuf> {
     Ok(entry)
 }
 
+fn helper_command(program: &str, package_tool: bool) -> std::process::Command {
+    let mut command = std::process::Command::new(program);
+    if package_tool {
+        // The system updater receives no caller-selected search path or configuration.
+        command
+            .env_clear()
+            .env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin");
+    }
+    command
+}
+
+fn print_distribution_update_help() {
+    println!(
+        "Usage:\n  ruwac update check [--json]\n  ruwac update status [--json]\n  ruwac update apply [--graphical]\n\n{}",
+        ruwac_protocol::DISTRIBUTION_UPDATE_HINT
+    );
+}
+
 fn run() -> Result<(), Box<dyn std::error::Error>> {
-    let mut a: Vec<_> = std::env::args().skip(1).collect();
+    use ruwac_pty::image_offer::provider;
+
+    let mut args = std::env::args();
+    let program = args.next().unwrap_or_default();
+    let mut a: Vec<_> = args.collect();
+    if std::path::Path::new(&program)
+        .file_name()
+        .is_some_and(|name| name == "wl-paste")
+    {
+        if std::env::var_os(provider::ENABLED_ENV).as_deref() != Some(std::ffi::OsStr::new("1")) {
+            return Err("Private Kimi clipboard helper requires a managed headless launch".into());
+        }
+        let bytes = provider::read(&a)?.ok_or("No pending PNG clipboard offer")?;
+        std::io::Write::write_all(&mut io::stdout().lock(), &bytes)?;
+        return Ok(());
+    }
+    if a.as_slice() == ["--internal-kimi-clipboard-path"] {
+        let directory = provider::helper_directory()?;
+        let path = directory
+            .to_str()
+            .filter(|path| !path.contains([':', '\r', '\n']))
+            .ok_or("Private clipboard helper path cannot be exported")?;
+        println!("{path}");
+        return Ok(());
+    }
+    if a.first().is_some_and(|command| command == "codex-voice") {
+        return Err("The PipeWire voice adapter is available in Fedora RUWAC.".into());
+    }
     flags::normalize(&mut a);
     let mut socket = PathBuf::from(std::env::var("RUWAC_SOCKET").unwrap_or_else(|_| {
         format!(
@@ -542,13 +589,57 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             *first = canonical.into();
         }
     }
-    if a.first().is_some_and(|command| command == "update")
-        && a.get(1).is_some_and(|v| v == "status")
-    {
+    let is_update = a.first().is_some_and(|command| command == "update");
+    let distribution = is_update
+        && host.is_none()
+        && std::env::current_exe().is_ok_and(|exe| ruwac_protocol::distribution_installation(&exe));
+    if distribution && matches!(a.get(1).map(String::as_str), Some("-c" | "--check")) {
+        a[1] = "check".into();
+    }
+    if is_update && a.get(1).is_some_and(|v| v == "check") {
+        if a.len() > 3 || (a.len() == 3 && a[2] != "--json") || explicit_socket.is_some() {
+            return Err("usage: ruwac [--host HOST] update check [--json]".into());
+        }
+        let report = if let Some(host) = host {
+            let remote = remote::Remote {
+                host,
+                binary: remote_binary.unwrap_or_else(|| "ruwac".into()),
+                socket: None,
+            };
+            remote.validate()?;
+            remote.update_check()?["result"].clone()
+        } else {
+            if !engine::package_update_supported() {
+                return Err(ruwac_protocol::DISTRIBUTION_UPDATE_HINT.into());
+            }
+            let output = helper_command(engine::PACKAGE_UPDATE, true)
+                .arg("--check")
+                .output()?;
+            engine::update_check_result(output)?
+        };
+        let message = engine::check_human(&report)?;
+        if a.len() == 3 {
+            println!("{}", json!({"version":0,"result":report}));
+        } else {
+            println!("{message}");
+        }
+        return Ok(());
+    }
+    if is_update && a.get(1).is_some_and(|v| v == "status") {
         if a.len() > 3 || (a.len() == 3 && a[2] != "--json") {
             return Err("usage: ruwac update status [--json]".into());
         }
-        let report = engine::update_status(&socket);
+        let report = if let Some(host) = host {
+            let remote = remote::Remote {
+                host,
+                binary: remote_binary.unwrap_or_else(|| "ruwac".into()),
+                socket: explicit_socket,
+            };
+            remote.validate()?;
+            remote.update_status()?["result"].clone()
+        } else {
+            engine::update_status(&socket)
+        };
         if a.len() == 3 {
             println!("{}", json!({"version":0,"result":report}));
         } else {
@@ -556,8 +647,38 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         return Ok(());
     }
-    if a.first().is_some_and(|command| command == "update") {
+    #[cfg(target_os = "macos")]
+    if is_update && host.is_none() {
         return Err("Update RUWAC for macOS using its Homebrew cask.".into());
+    }
+    if is_update {
+        let apply = a.get(1).is_some_and(|arg| arg == "apply");
+        let graphical = apply && a.get(2).is_some_and(|arg| arg == "--graphical");
+        if apply && a.len() != 2 + usize::from(graphical) {
+            return Err("usage: ruwac update apply [--graphical]".into());
+        }
+        if explicit_socket.is_some() {
+            return Err("package updates address a machine, without --socket".into());
+        }
+        if let Some(host) = host {
+            if !apply || graphical {
+                return Err("remote package update: ruwac --host HOST update apply".into());
+            }
+            let remote = remote::Remote {
+                host,
+                binary: remote_binary.unwrap_or_else(|| "ruwac".into()),
+                socket: None,
+            };
+            remote.validate()?;
+            remote.update_apply()?;
+            return Ok(());
+        }
+        #[cfg(target_os = "linux")]
+        if distribution && matches!(a.get(1).map(String::as_str), Some("-h" | "--help")) {
+            print_distribution_update_help();
+            return Ok(());
+        }
+        return Err(ruwac_protocol::DISTRIBUTION_UPDATE_HINT.into());
     }
     // The implicit per-user default routes between engines (engine.rs). An
     // explicit --socket, RUWAC_SOCKET (set inside every pane) or --host stays literal.
@@ -578,8 +699,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         && host.is_none()
         && socket.parent().is_some()
         && socket.parent() == per_user_default.parent();
-    #[cfg(target_os = "macos")]
-    let explicit_gui_socket = explicit_socket.is_some();
+    let has_explicit_socket = explicit_socket.is_some();
     let remote = host.map(|host| remote::Remote {
         host,
         binary: remote_binary.unwrap_or_else(|| "ruwac".into()),
@@ -589,17 +709,35 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         remote.validate()?;
         match a.first().map(String::as_str) {
             Some("engine") => {
-                if !matches!(
-                    a[1..]
-                        .iter()
-                        .map(String::as_str)
-                        .collect::<Vec<_>>()
-                        .as_slice(),
-                    ["status"] | ["status", "--json"]
-                ) {
-                    return Err("Remote engine discovery: --host HOST engine status [--json]. Run engine new directly on its endpoint.".into());
+                let args: Vec<_> = a[1..].iter().map(String::as_str).collect();
+                if args == ["restart"] {
+                    remote.engine_restart()?;
+                    return Ok(());
                 }
-                println!("{}", remote.engine_status()?);
+                if matches!(args.as_slice(), ["activate"] | ["activate", "--json"]) {
+                    if remote.socket.is_some() {
+                        return Err("engine activate selects the remote user's default route; omit --socket".into());
+                    }
+                    println!("{}", remote.engine_activate()?);
+                    return Ok(());
+                }
+                if !matches!(
+                    args.as_slice(),
+                    ["show"] | ["status"] | ["status", "--json"]
+                ) {
+                    return Err("Remote engine commands: --host HOST engine show|status|activate [--json], or --host HOST --socket PATH engine restart.".into());
+                }
+                let report = remote.engine_status()?;
+                if a[1] == "show" {
+                    if !report["result"]["machine"].is_object() {
+                        return Err(
+                            "Update the remote CLI to show its complete engine inventory".into(),
+                        );
+                    }
+                    println!("{}", engine::human(&report["result"]["machine"]));
+                } else {
+                    println!("{report}");
+                }
                 return Ok(());
             }
             Some("doctor") => {
@@ -667,7 +805,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         if let Some(desktop) = mac_desktop::Desktop::installed() {
             let requested = (!implicit).then_some(socket.as_path());
             if a.first().is_some_and(|command| command == "gui") {
-                return desktop.gui(requested, explicit_gui_socket, &a[1..]).map_err(Into::into);
+                return desktop.gui(requested, has_explicit_socket, &a[1..]).map_err(Into::into);
             }
             if a == ["engine", "gui"] {
                 return desktop.engine_gui(requested).map_err(Into::into);
@@ -834,6 +972,17 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             use std::os::unix::process::CommandExt;
             let args: Vec<_> = a[1..].iter().map(String::as_str).collect();
             let result = match args.as_slice() {
+                ["activate"] | ["activate", "--json"] => {
+                    if has_explicit_socket || std::env::var_os("RUWAC_STATE_FILE").is_some() {
+                        return Err("engine activate selects the per-user default; omit --socket and unset RUWAC_STATE_FILE".into());
+                    }
+                    let active = engine::route_for_new_work(&per_user_default)?;
+                    let started = startup::ensure(&active)?;
+                    let mut report = engine::status(&active)?;
+                    report["start_requested"] = json!(started);
+                    report["machine"] = engine::inventory(&per_user_default)?;
+                    report
+                }
                 ["status"] | ["status", "--json"] => {
                     // Original single-engine fields stay top-level for existing tooling.
                     let mut report = engine::status(&socket)?;
@@ -849,6 +998,15 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     &socket,
                     Some(pid.parse().map_err(|_| "--legacy-confirm takes the engine PID")?),
                 )?,
+                ["restart"] if has_explicit_socket => {
+                    restart::interactive(&socket)?;
+                    return Ok(());
+                }
+                ["restart", "--desktop-pipe"] if has_explicit_socket => {
+                    restart::desktop_pipe(&socket)?;
+                    return Ok(());
+                }
+                ["restart"] => return Err("Choose the engine socket from engine show, then run ruwac --socket PATH engine restart.".into()),
                 ["new"] | ["new", "--json"] => engine::start_separate(&socket)?,
                 ["route", "--history", history, "--json"] => {
                     engine::route_for_desktop(&socket, std::path::Path::new(history))?
@@ -885,7 +1043,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         .exec()
                         .into());
                 }
-                _ => return Err("usage: ruwac engine show | engine status|new|stop [--json] | engine route --history FILE --json | engine gui | engine stop --legacy-confirm PID".into()),
+                _ => return Err("usage: ruwac engine show | engine status|activate|new|stop [--json] | engine route --history FILE --json | engine gui | engine stop --legacy-confirm PID | --socket PATH engine restart".into()),
             };
             println!("{}", json!({"version":0,"result":result}));
         }
@@ -1239,6 +1397,16 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         Some("attach") => {
             let (session, window, viewer) = attach_options(&a[1..])?;
             drop(startup::connect(&socket)?);
+            let _image_view = if !viewer
+                && io::stdin().is_terminal()
+                && ruwac_pty::image_offer::ssh_view::managed()
+            {
+                ssh_image_view::connection_tag()
+                    .and_then(|tag| ruwac_pty::image_offer::ssh_view::Binding::hold(&tag))
+                    .ok()
+            } else {
+                None
+            };
             ruwac_tui::attach_with_role(&socket, session, window, viewer)?;
         }
         Some("rpc") => {
@@ -1269,6 +1437,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             let r: Request = serde_json::from_str(&b)?;
             println!("{}", call(&r)?);
         }
+        Some("--internal-ssh-image-offer") if a.len() == 1 => {
+            println!("{}", ssh_image_view::offer(&call)?);
+        }
         Some("image-receive") => {
             if a.len() != 1 {
                 return Err("image-receive reads a bounded SSH binary stdin transfer".into());
@@ -1278,7 +1449,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         Some("image-attach") => {
             if a.len() != 4 {
                 return Err(
-                    "image-attach pane_ID PNG PRIVATE_DIRECTORY (local Codex draft only)".into(),
+                    "image-attach pane_ID PNG PRIVATE_DIRECTORY (explicit local agent draft)"
+                        .into(),
                 );
             }
             println!("{}", image::attach(&a[1], &a[2], &a[3], &call)?);
@@ -1317,16 +1489,25 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         Some("--help" | "help") | None => {
             println!(
+                "ruwac codex-voice   Resume Codex inside a voice-enabled RUWAC SSH agent session"
+            );
+            println!(
                 "Global short options: {}\nCommand short options: {}\nGUI short options: {}\nUse ruwac update -h for update short options (including -i install). Values after short options are literal; combined short options are not supported.",
                 flags::help(flags::GLOBAL),
                 flags::help(flags::CONTROL),
                 flags::help(flags::DESKTOP)
             );
+            if std::env::current_exe()
+                .is_ok_and(|exe| ruwac_protocol::distribution_installation(&exe))
+            {
+                print_distribution_update_help();
+            } else {
+                println!(
+                    "Updates (Fedora 44): ruwac update --check | --install | --rollback | --auto-check on|off|status | --auto-install on|off|status | --testing-bundles on|off|status.\nTesting bundle delivery is opt-in for Fedora 44 x86_64; source builds require development dependencies; --headless retains a CLI-only installation. No running processes are restarted."
+                );
+            }
             println!(
-                "Updates (Fedora 44): ruwac update --check | --install | --rollback | --auto-check on|off|status | --auto-install on|off|status | --testing-bundles on|off|status.\nTesting bundle delivery is opt-in for Fedora 44 x86_64; source builds require development dependencies; --headless retains a CLI-only installation. No running processes are restarted."
-            );
-            println!(
-                "RUWAC\n  ruwac -ls [--json [--all-engines]]  # list persistent sessions\n  ruwac -wipe [NAME_OR_SESSION_ID] [--json]  # remove only dead windows/sessions\n  ruwac -S NAME -X COMMAND  # Screen control aliases; kill/quit close programs\n  ruwac -dmS NAME  # create a detached named session\n  ruwac -x NAME  # share an existing session (also -r)\n  ruwac -R NAME  # attach or create an exact named session\n  ruwac -S NAME  # create or attach a named terminal session\n  ruwac -r NAME_OR_SESSION_ID  # reattach an existing session\n  ruwac kill-session NAME_OR_SESSION_ID  # closes all programs in this session\n  tmux-style explicit-target controls: list-sessions; has-session/list-windows/new-window/next-window/previous-window/last-window -t SESSION; rename-window/select-window/split-window -t window_ID; select-pane/kill-pane/send-keys -t pane_ID (send-keys requires -l). See spec/RUWAC_MULTIPLEXER_COMMANDS.md for supported flags.\n  ruwac buffer set --session session_ID --text TEXT|--file UTF8_FILE\n  ruwac buffer show --session session_ID; buffer paste --id pane_ID\n  ruwac job list [--session session_ID] [--query TEXT] --json\n  ruwac job query --id pane_ID --json\n  ruwac workspace describe|list|saved [--json]\n  ruwac workspace events subscribe --types tab,focus,layout,rdp --json\n  ruwac workspace events poll --subscription subscription_ID --after CURSOR --limit 50 --json\n  ruwac workspace events unsubscribe --subscription subscription_ID --json\n  ruwac workspace save --name NAME --json\n  ruwac workspace open|restore --id workspace_ID --json\n  ruwac host list [--query TEXT] [--group GROUP] [--protocol SSH|RDP] [--favorites] [--limit 1..50] [--offset N --snapshot TOKEN] --json\n  ruwac host query --id endpoint_ID --json\n  ruwac rdp list --json\n  ruwac rdp query|reconnect|disconnect --id view_ID --json\n  ruwac rdp open --profile endpoint_ID [--activate] --json\n  ruwac workspace activate --id tab_ID --json\n  ruwac workspace focus --id view_ID --json\n  ruwac doctor [--desktop] [--terminal [--repair]] [--json]\n  ruwac --version  # also -v / -V\n  Short forms: -h help · ls/list/-l sessions · new NAME = -S NAME · kill NAME = kill-session NAME\n  ruwac engine status [--json]  # installed CLI and running engine, without starting it\n  ruwac engine new [--json]  # independent updated engine; preserves existing terminals\n  ruwac engine gui  # new GUI window on the separate updated engine\n  ruwac start  # starts/reuses a private persistent daemon\n  ruwac gui [--session session_ID]\n  ruwac session create --name NAME --detach --json\n  ruwac session list --json\n  ruwac pane list --session session_ID --json\n  ruwac pane send-text --id pane_ID --text TEXT --json\n  ruwac pane send-text --id pane_ID --file UTF8_FILE --json\n  ruwac pane send-key --id pane_ID --key Enter --json\n  ruwac pane capture --id pane_ID --lines 250 [--buffer active|primary] --json\n  ruwac pane wait --id pane_ID --contains TEXT --timeout-ms 5000 --json\n  ruwac --socket PATH serve\n  ruwac --socket PATH rpc METHOD --params JSON [--idempotency KEY]\n  ruwac --socket PATH request < request.json\n  ruwac --socket PATH attach --session session_ID [--window window_ID] [--viewer (-O)]\n  ruwac image-stage PNG PRIVATE_DIRECTORY\n  ruwac --socket PATH image-attach pane_ID PNG PRIVATE_DIRECTORY\n  ruwac --socket PATH health|version|capabilities|schema|describe\nRemote: ruwac --host SSH_HOST [--remote-binary PATH] [--socket REMOTE_PATH] COMMAND.\n  ruwac --host SSH_HOST describe\n  ruwac --host SSH_HOST pane send-text --id pane_ID --file LOCAL_UTF8_FILE\n  ruwac --host SSH_HOST attach --session session_ID [--window window_ID] [--viewer (-O)]\n  ruwac --host SSH_HOST image-attach pane_ID LOCAL_PNG REMOTE_PRIVATE_DIRECTORY\nHost/workspace/RDP commands address an already-running remote GUI with its explicit permissions. Uses existing SSH keys/config and verified host keys; no credential or agent forwarding. Without explicit --socket, the remote CLI selects its own private default.\nImage attachment: explicit local or SSH Codex draft; no automatic submission. No desktop clipboard or full Screen compatibility claim."
+                "RUWAC\n  ruwac -ls [--json [--all-engines]]  # list persistent sessions\n  ruwac -wipe [NAME_OR_SESSION_ID] [--json]  # remove only dead windows/sessions\n  ruwac -S NAME -X COMMAND  # Screen control aliases; kill/quit close programs\n  ruwac -dmS NAME  # create a detached named session\n  ruwac -x NAME  # share an existing session (also -r)\n  ruwac -R NAME  # attach or create an exact named session\n  ruwac -S NAME  # create or attach a named terminal session\n  ruwac -r NAME_OR_SESSION_ID  # reattach an existing session\n  ruwac kill-session NAME_OR_SESSION_ID  # closes all programs in this session\n  tmux-style explicit-target controls: list-sessions; has-session/list-windows/new-window/next-window/previous-window/last-window -t SESSION; rename-window/select-window/split-window -t window_ID; select-pane/kill-pane/send-keys -t pane_ID (send-keys requires -l). See spec/RUWAC_MULTIPLEXER_COMMANDS.md for supported flags.\n  ruwac buffer set --session session_ID --text TEXT|--file UTF8_FILE\n  ruwac buffer show --session session_ID; buffer paste --id pane_ID\n  ruwac job list [--session session_ID] [--query TEXT] --json\n  ruwac job query --id pane_ID --json\n  ruwac workspace describe|list|saved [--json]\n  ruwac workspace events subscribe --types tab,focus,layout,rdp --json\n  ruwac workspace events poll --subscription subscription_ID --after CURSOR --limit 50 --json\n  ruwac workspace events unsubscribe --subscription subscription_ID --json\n  ruwac workspace save --name NAME --json\n  ruwac workspace open|restore --id workspace_ID --json\n  ruwac host list [--query TEXT] [--group GROUP] [--protocol SSH|RDP] [--favorites] [--limit 1..50] [--offset N --snapshot TOKEN] --json\n  ruwac host query --id endpoint_ID --json\n  ruwac rdp list --json\n  ruwac rdp query|reconnect|disconnect --id view_ID --json\n  ruwac rdp open --profile endpoint_ID [--activate] --json\n  ruwac workspace activate --id tab_ID --json\n  ruwac workspace focus --id view_ID --json\n  ruwac doctor [--desktop] [--terminal [--repair]] [--json]\n  ruwac --version  # also -v / -V\n  Short forms: -h help · ls/list/-l sessions · new NAME = -S NAME · kill NAME = kill-session NAME\n  ruwac engine status [--json]  # installed CLI and running engine, without starting it\n  ruwac engine activate [--json]  # select the installed engine for new sessions\n  ruwac engine new [--json]  # independent updated engine; preserves existing terminals\n  ruwac engine gui  # new GUI window on the separate updated engine\n  ruwac start  # starts/reuses a private persistent daemon\n  ruwac gui [--session session_ID]\n  ruwac session create --name NAME --detach --json\n  ruwac session list --json\n  ruwac pane list --session session_ID --json\n  ruwac pane send-text --id pane_ID --text TEXT --json\n  ruwac pane send-text --id pane_ID --file UTF8_FILE --json\n  ruwac pane send-key --id pane_ID --key Enter --json\n  ruwac pane capture --id pane_ID --lines 250 [--buffer active|primary] --json\n  ruwac pane wait --id pane_ID --contains TEXT --timeout-ms 5000 --json\n  ruwac --socket PATH serve\n  ruwac --socket PATH rpc METHOD --params JSON [--idempotency KEY]\n  ruwac --socket PATH request < request.json\n  ruwac --socket PATH attach --session session_ID [--window window_ID] [--viewer (-O)]\n  ruwac image-stage PNG PRIVATE_DIRECTORY\n  ruwac --socket PATH image-attach pane_ID PNG PRIVATE_DIRECTORY\n  ruwac --socket PATH health|version|capabilities|schema|describe\nRemote: ruwac --host SSH_HOST [--remote-binary PATH] [--socket REMOTE_PATH] COMMAND.\n  ruwac --host SSH_HOST describe\n  ruwac --host SSH_HOST pane send-text --id pane_ID --file LOCAL_UTF8_FILE\n  ruwac --host SSH_HOST attach --session session_ID [--window window_ID] [--viewer (-O)]\n  ruwac --host SSH_HOST image-attach pane_ID LOCAL_PNG REMOTE_PRIVATE_DIRECTORY\nHost/workspace/RDP commands address an already-running remote GUI with its explicit permissions. Uses existing SSH keys/config and verified host keys; no credential or agent forwarding. Without explicit --socket, the remote CLI selects its own private default.\nImage attachment: explicit local or SSH Codex draft; no automatic submission. No desktop clipboard or full Screen compatibility claim."
             );
         }
         _ => return Err("unknown command; use --help".into()),

@@ -272,9 +272,17 @@ fn call(socket: &Path, method: &str, params: Value) -> io::Result<Value> {
     let mut stream = super::startup::connect(socket)?;
     stream.set_read_timeout(Some(Duration::from_secs(3)))?;
     stream.set_write_timeout(Some(Duration::from_secs(3)))?;
+    call_on_stream(&mut stream, method, params)
+}
+
+pub(crate) fn call_on_stream(
+    stream: &mut std::os::unix::net::UnixStream,
+    method: &str,
+    params: Value,
+) -> io::Result<Value> {
     let req = request(method, params);
-    write_frame(&mut stream, &req)?;
-    let reply = read_frame(&mut stream)?;
+    write_frame(stream, &req)?;
+    let reply = read_frame(stream)?;
     if reply["version"] != 0 || reply["id"] != req.id {
         return Err(io::Error::other("engine response rejected"));
     }
@@ -290,7 +298,30 @@ fn call(socket: &Path, method: &str, params: Value) -> io::Result<Value> {
 
 fn peer_pid(socket: &Path) -> Option<u32> {
     let stream = super::startup::connect(socket).ok()?;
-    ruwac_pty::platform::same_user_peer(&stream).ok()
+    stream_pid(&stream)
+}
+
+pub(crate) fn stream_pid(stream: &std::os::unix::net::UnixStream) -> Option<u32> {
+    ruwac_pty::platform::same_user_peer(stream).ok()
+}
+
+#[cfg(target_os = "linux")]
+fn gui_version(socket: &Path, pid: u32) -> Option<String> {
+    let mut stream = super::startup::connect(&socket.with_extension("gui.sock")).ok()?;
+    if stream_pid(&stream) != Some(pid) {
+        return None;
+    }
+    stream.set_read_timeout(Some(Duration::from_secs(1))).ok()?;
+    stream
+        .set_write_timeout(Some(Duration::from_secs(1)))
+        .ok()?;
+    let req = request("workspace.describe", json!({}));
+    write_frame(&mut stream, &req).ok()?;
+    let reply = read_frame(&mut stream).ok()?;
+    if reply["version"] != 0 || reply["id"] != req.id || reply.get("error").is_some() {
+        return None;
+    }
+    reply["result"]["gui_version"].as_str().map(str::to_owned)
 }
 
 #[cfg(target_os = "linux")]
@@ -362,6 +393,7 @@ pub fn describe_engine(socket: &Path) -> Value {
         "sessions":sessions.len(),"live_terminals":live,"ended_terminals":ended,
         "attached_clients":health["clients"],
         "safe_stop":capabilities["safe_stop"] == "daemon.stopIfIdle",
+        "confirmed_restart":capabilities["confirmed_restart"] == true,
         "checkpoint_error":health["persistence"]["error"],
     })
 }
@@ -765,6 +797,7 @@ fn path_cli() -> Value {
         .map_or(Value::Null, |p| json!(p))
 }
 
+#[cfg(target_os = "linux")]
 fn running_guis() -> Vec<Value> {
     let uid = unsafe { libc::geteuid() };
     let mut out = Vec::new();
@@ -795,11 +828,20 @@ fn running_guis() -> Vec<Value> {
             .iter()
             .position(|a| a == "--socket")
             .and_then(|i| args.get(i + 1).cloned());
+        let version = socket
+            .as_deref()
+            .and_then(|path| gui_version(Path::new(path), pid));
         out.push(
-            json!({"pid":pid,"socket":socket,"binary":binary,"binary_replaced_on_disk":replaced}),
+            json!({"pid":pid,"version":version,"socket":socket,"binary":binary,
+            "binary_replaced_on_disk":replaced}),
         );
     }
     out
+}
+
+#[cfg(target_os = "macos")]
+fn running_guis() -> Vec<Value> {
+    Vec::new()
 }
 
 /// Complete, read-only machine view for `ruwac engine status`.
@@ -902,9 +944,10 @@ pub fn human(machine: &Value) -> String {
             "preserved"
         };
         out.push_str(&format!(
-            "  Engine {:<10} {:<12} {} live · {} ended · {} client(s) · pid {}{}\n",
+            "  Engine {:<10} {:<12} {} session(s) · {} live · {} ended · {} client(s) · pid {}{}\n    Socket {}\n",
             text(&engine["port"]),
             role,
+            engine["sessions"],
             engine["live_terminals"],
             engine["ended_terminals"],
             engine["attached_clients"].as_u64().unwrap_or(0),
@@ -913,12 +956,14 @@ pub fn human(machine: &Value) -> String {
                 " · binary updated on disk"
             } else {
                 ""
-            }
+            },
+            text(&engine["socket"])
         ));
     }
     for gui in machine["guis"].as_array().into_iter().flatten() {
         out.push_str(&format!(
-            "  GUI pid {:<9} {}{}\n",
+            "  GUI {:<10} pid {:<9} {}{}\n",
+            gui["version"].as_str().unwrap_or("unknown"),
             gui["pid"],
             text(&gui["socket"]),
             if gui["binary_replaced_on_disk"] == true {
@@ -930,6 +975,69 @@ pub fn human(machine: &Value) -> String {
     }
     out.push_str(&format!("  {}", text(&machine["summary"])));
     out
+}
+
+pub const PACKAGE_UPDATE: &str = "/usr/libexec/ruwac/package-update";
+
+pub fn package_update_supported() -> bool {
+    std::env::current_exe().is_ok_and(|exe| ruwac_protocol::distribution_installation(&exe))
+        && std::path::Path::new(PACKAGE_UPDATE).is_file()
+}
+
+pub fn update_check_result(output: std::process::Output) -> io::Result<Value> {
+    if !output.status.success() {
+        let detail = String::from_utf8_lossy(&output.stderr);
+        return Err(io::Error::other(if detail.trim().is_empty() {
+            "Fedora package check failed".to_owned()
+        } else {
+            detail.trim().to_owned()
+        }));
+    }
+    let text = std::str::from_utf8(&output.stdout).map_err(io::Error::other)?;
+    let mut packages = serde_json::Map::new();
+    for line in text.lines() {
+        let (name, version) = line
+            .split_once(' ')
+            .filter(|(name, version)| {
+                matches!(*name, "ruwac" | "ruwac-desktop") && package_version(version)
+            })
+            .ok_or_else(|| io::Error::other("Invalid Fedora package result"))?;
+        if packages.insert(name.into(), json!(version)).is_some() {
+            return Err(io::Error::other("Duplicate Fedora package result"));
+        }
+    }
+    Ok(json!({"packages": packages}))
+}
+
+fn package_version(version: &str) -> bool {
+    version.len() <= 128
+        && version.bytes().next().is_some_and(|b| b.is_ascii_digit())
+        && version
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b".-_+~^:".contains(&b))
+}
+
+pub fn check_human(report: &Value) -> io::Result<String> {
+    let packages = report["packages"]
+        .as_object()
+        .filter(|packages| {
+            packages.iter().all(|(name, version)| {
+                matches!(name.as_str(), "ruwac" | "ruwac-desktop")
+                    && version.as_str().is_some_and(package_version)
+            })
+        })
+        .ok_or_else(|| io::Error::other("Invalid Fedora package result"))?;
+    if packages.is_empty() {
+        return Ok("The Fedora COPR has no newer RUWAC packages for this installation.".into());
+    }
+    let mut message = "Available from the Fedora COPR".to_owned();
+    for (name, version) in packages {
+        message.push_str(&format!(
+            "\n  {name} {}",
+            version.as_str().unwrap_or_default()
+        ));
+    }
+    Ok(message)
 }
 
 /// Package-update status (fleet timer) plus whether engines still run an older
@@ -967,14 +1075,13 @@ pub fn update_status(default: &Path) -> Value {
                 .find_map(|l| l.strip_prefix("RING=").map(str::to_owned))
         });
     let installed = installed_rpm();
+    let supports_package_update = package_update_supported();
     let installed_version = installed
         .as_str()
         .and_then(|v| v.split('-').next())
         .map(str::to_owned);
-    let engines = inventory(default)
-        .map(|m| m["engines"].clone())
-        .unwrap_or(json!([]));
-    let older = engines
+    let machine = inventory(default).unwrap_or(Value::Null);
+    let older = machine["engines"]
         .as_array()
         .into_iter()
         .flatten()
@@ -984,10 +1091,13 @@ pub fn update_status(default: &Path) -> Value {
     json!({
         "installed_rpm":installed,
         "automatic":timer["UnitFileState"] == "enabled",
+        "manual_apply":supports_package_update,
+        "manual_check":supports_package_update,
         "ring":ring,
         "timer":timer,
         "last":last,
         "engines_on_older_version":older,
+        "machine":machine,
     })
 }
 
@@ -1018,6 +1128,12 @@ pub fn update_human(report: &Value) -> String {
             text(&report["last"]["result"]),
             text(&report["last"]["detail"])
         ));
+        if let Some(available) = report["last"]["available"]
+            .as_str()
+            .filter(|v| !v.is_empty())
+        {
+            out.push_str(&format!("Last available     {available}\n"));
+        }
     }
     for e in report["engines_on_older_version"]
         .as_array()
@@ -1025,10 +1141,14 @@ pub fn update_human(report: &Value) -> String {
         .flatten()
     {
         out.push_str(&format!(
-            "Engine {} still serves {} running terminal(s); new sessions use the installed version.\n",
+            "Engine {} still serves {} running terminal(s).\n",
             text(&e["version"]),
             e["live_terminals"]
         ));
+    }
+    if report["machine"].is_object() {
+        out.push('\n');
+        out.push_str(&human(&report["machine"]));
     }
     out.trim_end().to_owned()
 }
