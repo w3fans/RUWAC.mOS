@@ -12,7 +12,7 @@ struct MachineGroupsTests {
         var machine = Machine(name: "Fixture", host: "ssh.fixture", user: "explicit", details:
             MachineDetails(connection: .both, group: "Studio/West/Workstations",
                            inheritance: .init(connection: true, presentation: true),
-                           network: "Explicit", rdp: RDPPreferences(host: "rdp.fixture")))
+                           network: "Explicit", rdp: RDPPreferences(host: "rdp.fixture", display: .dynamic)))
         let resolver = MachineGroupResolver(groups: [parent, child], machines: [machine])
         let effective = resolver.resolve(machine)
         #expect(effective.user == "explicit")

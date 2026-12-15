@@ -487,9 +487,14 @@ final class WorkspaceWindows {
         let current = Bundle.main.bundleURL.resolvingSymlinksInPath()
         if let pid = destination.guiPID {
             guard let application = NSRunningApplication(processIdentifier: pid),
-                  application.bundleURL?.resolvingSymlinksInPath() == current,
-                  application.activate(options: []) || application.isActive else {
-                throw DesktopError.failed("The updated engine already has a workspace that could not be activated.")
+                  !application.isTerminated,
+                  application.bundleURL?.resolvingSymlinksInPath() == current else {
+                throw DesktopError.failed("Could not verify the app that owns the updated workspace.")
+            }
+            if !application.isActive {
+                if NSApp.isActive { NSApp.yieldActivation(to: application) }
+                // macOS can decline foreground activation even when the verified window is open.
+                _ = application.activate(from: .current, options: [.activateAllWindows])
             }
             return
         }
