@@ -433,6 +433,9 @@ final class WorkspaceInventory: Identifiable {
 @MainActor @Observable
 final class WorkspaceWindows {
     static let shared = WorkspaceWindows(scopedLaunch: DesktopLaunch.isScoped)
+    static var appDisplayName: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "RUWAC"
+    }
     private static let detachedKey = "mac-detached-workspaces-v1"
     private static let checkpointLimit = 1_048_576
     private(set) var inventories: [WorkspaceInventory] = []
@@ -502,7 +505,7 @@ final class WorkspaceWindows {
                               styleMask: [.titled, .closable, .miniaturizable, .resizable],
                               backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        window.title = "RUWAC — \(title)"
+        window.title = "\(Self.appDisplayName) — \(title)"
         window.contentView = NSHostingView(rootView: MachinesWindow(workspace: inventory, windows: self,
                                                                    showMachinesInitially: showMachines))
         if let frame = Self.visibleFrame(for: frame, screens: NSScreen.screens.map(\.visibleFrame)) {

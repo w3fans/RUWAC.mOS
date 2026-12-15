@@ -16,7 +16,7 @@ targets:
     platform: macOS
     sources:
       - path: App
-        excludes: [Resources]
+        excludes: [Resources, Info.plist]
       - path: App/Resources
         type: folder
         buildPhase: resources
@@ -36,7 +36,7 @@ targets:
         SWIFT_OBJC_BRIDGING_HEADER: App/FilePanelBridge.h
         RUWAC_PORT_VERSION: "$(MARKETING_VERSION)m$(RUWAC_PORT_REVISION)"
         INFOPLIST_KEY_CFBundleDisplayName: "RUWAC $(RUWAC_PORT_VERSION)"
-        INFOPLIST_KEY_CFBundleIconFile: RUWAC
+        INFOPLIST_FILE: App/Info.plist
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.developer-tools
         ENABLE_HARDENED_RUNTIME: YES
         CODE_SIGN_IDENTITY: "-"

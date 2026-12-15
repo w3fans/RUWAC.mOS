@@ -7,7 +7,7 @@ struct RuwacDesktopApp: App {
     @NSApplicationDelegateAdaptor(RuwacApplicationDelegate.self) private var delegate
 
     var body: some Scene {
-        WindowGroup { WorkspaceScene() }
+        WindowGroup(WorkspaceWindows.appDisplayName) { WorkspaceScene() }
             .defaultSize(width: 1120, height: 720)
             .commands { WorkspaceCommands() }
         Settings { TerminalAppearanceSettings() }
