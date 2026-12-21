@@ -540,6 +540,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     if a.first().is_some_and(|command| command == "codex-voice") {
         return Err("The PipeWire voice adapter is available in Fedora RUWAC.".into());
     }
+    #[cfg(target_os = "macos")]
+    if a == ["-v"] || a == ["-V"] {
+        println!("{}", engine::installed_port_version());
+        return Ok(());
+    }
     flags::normalize(&mut a);
     let mut socket = PathBuf::from(std::env::var("RUWAC_SOCKET").unwrap_or_else(|_| {
         format!(

@@ -1,8 +1,10 @@
 # RUWAC.mOS
 
-RUWAC for macOS uses the Fedora terminal engine, Remote Desktop transport and durable file-transfer workflows with a native Mac interface. The transfer port follows the Fedora 0.4.87 reference. The Mac port identifier is 0.6.27m1. Apple bundle fields carry the numeric upstream version and a monotonic build number.
+RUWAC for macOS uses the Fedora terminal engine, Remote Desktop transport and durable file-transfer workflows with a native Mac interface. The transfer port follows the Fedora 0.4.87 reference. The Mac port identifier is 0.6.28m1. Apple bundle fields carry the numeric upstream version and a monotonic build number.
 
 Use **New RDP** in the header to add an RDP machine. With an RDP tab selected, choose **Fit to Window** in the header or **View → Fit Remote Desktop to Window**. New RDP profiles default to Fit to Window. Choose **Copy Machine** while editing a saved machine to start a new draft.
+
+Choose **RUWAC → About RUWAC** to see the running Mac version and build number. The bundled CLI prints the exact Mac version with `ruwac -v`. The expanded `ruwac --version` option reports the upstream engine version.
 
 Press **Option-M** to toggle the Machines sidebar. Pin it beside the workspace or use it as an overlay. Drag its right edge to resize it. Open **Machines → Manage Machines…** to edit the library. Save SSH and Remote Desktop endpoints independently on one machine. Search by name, group, endpoint or tag, filter favorites and recent connections, and preview Remmina metadata before importing. Existing Mac SSH bookmarks retain their identities.
 

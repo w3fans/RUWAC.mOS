@@ -71,6 +71,18 @@ struct WorkspaceCommands: Commands {
     @FocusedValue(\.restoreWorkspace) private var restoreWorkspace
 
     var body: some Commands {
+        CommandGroup(replacing: .appInfo) {
+            Button("About RUWAC") {
+                let info = Bundle.main
+                let name = WorkspaceWindows.appDisplayName
+                let build = info.object(forInfoDictionaryKey: "CFBundleVersion") as? String
+                NSApp.orderFrontStandardAboutPanel(options: [
+                    .applicationName: "RUWAC",
+                    .applicationVersion: name.hasPrefix("RUWAC ") ? String(name.dropFirst(6)) : name,
+                    .version: build.map { "Build \($0)" } ?? "",
+                ])
+            }
+        }
         CommandGroup(after: .toolbar) {
             Button("Fit Remote Desktop to Window") { fitRemoteDesktop?() }
                 .disabled(fitRemoteDesktop == nil)

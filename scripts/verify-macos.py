@@ -456,6 +456,8 @@ def verify(args, checkpoint):
     with (app / "Contents/Info.plist").open("rb") as stream:
         metadata = plistlib.load(stream)
     version = read(str(engine), "--port-version")
+    if read(str(engine), "-v") != version or read(str(engine), "-V") != version:
+        raise RuntimeError("The short version options must report the exact Mac port version.")
     upstream = json.loads((source / "engineering/upstream.json").read_text())
     if not re.fullmatch(re.escape(upstream["product_version"]) + r"m[1-9][0-9]*", version):
         raise RuntimeError("Packaged engine and upstream version disagree.")

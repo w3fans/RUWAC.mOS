@@ -5,7 +5,7 @@ exclude = ["vendor/alacritty_terminal"]
 
 [workspace.package]
 license = "Apache-2.0"
-version = "0.6.27"
+version = "0.6.28"
 edition = "2024"
 publish = false
 

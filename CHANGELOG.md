@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Show the full Mac version and Apple build in About RUWAC. The CLI reports the Mac revision with `-v`.
+- Keep query links intact when copying wrapped terminal text with the shared engine.
+
 - Adopt the Fedora 0.6.27 shared Rust engine, including updated terminal selection, guarded clipboard delivery, SSH attachment cleanup, and explicit activation of the installed engine.
 - Add New RDP, Terminal, Files, and Agents actions to the workspace header. Use the same application artwork as Linux.
 - Default new RDP connections to Fit to Window and offer the action from the header and View menu.

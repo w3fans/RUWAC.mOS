@@ -1,4 +1,5 @@
 mod copy;
+mod wrapped_url;
 mod double_click;
 mod local_image;
 mod output_wakeup;

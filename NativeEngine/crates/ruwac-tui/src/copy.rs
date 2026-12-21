@@ -567,8 +567,12 @@ impl Copy {
             return Err("Set a first mark before copying");
         };
         let mut out = String::new();
-        for row in anchor.row.min(self.cursor.row)..=anchor.row.max(self.cursor.row) {
+        let last = anchor.row.max(self.cursor.row);
+        let mut skip_indent = 0;
+        for row in anchor.row.min(self.cursor.row)..=last {
             let (left, right) = self.bounds(row).unwrap();
+            let left = left.max(skip_indent);
+            skip_indent = 0;
             let mut col = 0;
             let mut used = 0;
             for g in self.lines[row].text.graphemes(true) {
@@ -589,8 +593,23 @@ impl Copy {
                 }
                 out.extend(std::iter::repeat_n(' ', pad));
             }
-            if row < anchor.row.max(self.cursor.row) && (self.rectangle || !self.lines[row].wrapped)
-            {
+            if row == last {
+                break;
+            }
+            if !self.rectangle {
+                let text = &self.lines[row].text;
+                let padding = text.len() - text.trim_end_matches(' ').len();
+                let gap = self.cols.saturating_sub(col) + padding;
+                let end = self.bounds(row + 1).unwrap().1.saturating_add(1);
+                if let Some(indent) =
+                    crate::wrapped_url::query_indent(&out, gap, &self.lines[row + 1].text, end)
+                {
+                    out.truncate(out.trim_end_matches(' ').len());
+                    skip_indent = indent;
+                    continue;
+                }
+            }
+            if self.rectangle || !self.lines[row].wrapped {
                 if out.len() == limit {
                     return Err("Selection exceeds 256 KiB; internal buffer unchanged");
                 }
@@ -693,6 +712,35 @@ impl Copy {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn nested_query_wraps_remove_only_the_display_margin() {
+        let rows = [
+            "https://example.test/?next=ht",
+            "  tps%3A%2F%2Fexample.test%2F",
+        ];
+        let lines = rows.map(|text| Line {
+            text: text.into(),
+            wrapped: false,
+            styles: vec![],
+        });
+        let mut c = Copy::new(
+            lines.into(),
+            30,
+            Position { row: 1, col: 29 },
+            0,
+            "pane".into(),
+        );
+        c.anchor = Some(Position { row: 0, col: 0 });
+        let expected = "https://example.test/?next=https%3A%2F%2Fexample.test%2F";
+        assert_eq!(c.selected(expected.len()).unwrap(), expected);
+        assert!(c.selected(expected.len() - 1).is_err());
+        c.rectangle = true;
+        assert_eq!(
+            c.selected(61).unwrap(),
+            format!("{:30}\n{:30}", rows[0], rows[1])
+        );
+    }
+
     #[test]
     fn held_edge_drag_scrolls_history_without_moving_the_anchor() {
         let mut c = Copy::new(
