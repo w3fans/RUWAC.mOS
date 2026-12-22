@@ -1,8 +1,8 @@
 cask "ruwac" do
-  version "0.4.99m1"
-  sha256 "a2275e9bff3426593f84cc4395f6c99b1bebb1fcebd07cfd5c0696c180f871a6"
+  version "0.6.28m1"
+  sha256 "b4b4b00c39e2c111e4d80d88f3506d60daed39d466d45cd01643d3c418781593"
 
-  url "https://github.com/w3fans/RUWAC.mOS/releases/download/v0.4.99m1/RUWAC-macOS-0.4.99.zip"
+  url "https://github.com/w3fans/RUWAC.mOS/releases/download/v0.6.28m1/RUWAC-macOS-0.6.28.zip"
   name "RUWAC"
   desc "Manage remote RUWAC terminals and files"
   homepage "https://github.com/w3fans/RUWAC.mOS"
